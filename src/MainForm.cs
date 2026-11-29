@@ -27,9 +27,13 @@ namespace SkinClubGiveawayDesktop
         private Button historyButton;
         private Button activeButton;
         private Button logsButton;
+        private Button syncButton;
         private bool showingLogs;
+        private bool showingSync;
         private TextBox logText;
         private Panel logsPanel;
+        private QrSyncTabView syncPanel;
+        private WirelessSyncService syncService;
         private FlowLayoutPanel logActions;
         private readonly System.Windows.Forms.Timer logTimer = new System.Windows.Forms.Timer();
         private long logVersion = -1;
@@ -134,11 +138,31 @@ namespace SkinClubGiveawayDesktop
                 // Exiting must also close every hidden browser render the app owns, so no Edge/Chrome
                 // giveaway pages are left in Task Manager.
                 try { if (autoTimer != null) autoTimer.Stop(); } catch (Exception swallowed) { Diag.Swallow("Stopping auto-refresh timer", swallowed); }
+                try { if (syncService != null) syncService.StopServer(); } catch (Exception swallowed) { Diag.Swallow("Stopping wireless sync", swallowed); }
                 if (tray != null) tray.Visible = false;
                 BrowserProcessManager.Shutdown();
             };
 
             data = initialData ?? DataStore.Load();
+            syncService = new WirelessSyncService();
+            syncService.AttachUiHost(
+                delegate { return data; },
+                delegate(AppData merged)
+                {
+                    data = merged;
+                    Render();
+                    if (scanStatus != null && !scanning)
+                    {
+                        scanStatus.Text = "Synced with mobile over Wi-Fi";
+                        scanStatus.ForeColor = Success;
+                    }
+                },
+                delegate(Action work)
+                {
+                    if (!IsDisposed && IsHandleCreated) Invoke(work);
+                    else work();
+                }
+            );
             // History is persisted data. Do not reset ended giveaways back to
             // unknown on startup; that made the History tab rebuild itself on
             // every launch instead of loading the saved classification.
@@ -153,7 +177,16 @@ namespace SkinClubGiveawayDesktop
 
             // Start-up only refreshes the saved giveaways (quick). The automatic Deep Search runs from the
             // timer, once its interval has passed.
-            if (automaticRefresh) Shown += async delegate { await RefreshAsync(false); };
+            if (automaticRefresh)
+            {
+                Shown += async delegate
+                {
+                    syncService.AbsorbPendingMobileSyncIfPresent();
+                    syncService.StartServer();
+                    if (syncPanel != null) syncPanel.RefreshState();
+                    await RefreshAsync(false);
+                };
+            }
             autoTimer = new System.Windows.Forms.Timer();
             autoTimer.Interval = AppSettings.Current.RefreshMinutes * 60 * 1000;
             autoTimer.Tick += async delegate { if (!scanning) await AutomaticCheckAsync(); };
@@ -355,6 +388,7 @@ namespace SkinClubGiveawayDesktop
             {
                 filterTimer.Dispose();
                 logTimer.Dispose();
+                if (syncService != null) syncService.Dispose();
                 if (autoTimer != null) autoTimer.Dispose();
                 if (tray != null) { tray.Visible = false; tray.Dispose(); }
             }
@@ -486,16 +520,20 @@ namespace SkinClubGiveawayDesktop
             actions.BackColor = Color.Transparent;
             header.Controls.Add(actions, 1, 0);
 
-            settingsButton = MakeHeaderButton("Settings", 100, false);
-            addButton = MakeHeaderButton("Add links", 112, false);
-            refreshButton = MakeHeaderButton("Refresh", 100, false);
-            deepButton = MakeHeaderButton("Deep Search", 138, true);
-            settingsButton.Margin = addButton.Margin = refreshButton.Margin = deepButton.Margin = new Padding(8, 0, 0, 0);
+            settingsButton = MakeHeaderButton("Settings", 96, false);
+            syncButton = MakeHeaderButton("Sync", 86, false);
+            ((UiButton)syncButton).AccentColor = Ui.Cyan;
+            addButton = MakeHeaderButton("Add links", 110, false);
+            refreshButton = MakeHeaderButton("Refresh", 98, false);
+            deepButton = MakeHeaderButton("Deep Search", 136, true);
+            settingsButton.Margin = syncButton.Margin = addButton.Margin = refreshButton.Margin = deepButton.Margin = new Padding(8, 0, 0, 0);
             actions.Controls.Add(settingsButton);
-            settingsButton.Click += delegate { OpenSettings(); };
+            actions.Controls.Add(syncButton);
             actions.Controls.Add(addButton);
             actions.Controls.Add(refreshButton);
             actions.Controls.Add(deepButton);
+            settingsButton.Click += delegate { OpenSettings(); };
+            syncButton.Click += delegate { ShowSyncTab(); };
             addButton.Click += async delegate { await AddLinkAsync(); };
             refreshButton.Click += async delegate { await RefreshAsync(true); };
             deepButton.Click += async delegate { await DeepSearchAsync(true); };
@@ -587,7 +625,7 @@ namespace SkinClubGiveawayDesktop
             filterFieldBox.Anchor = AnchorStyles.Left | AnchorStyles.Right;
             filterFieldBox.Margin = new Padding(0, 0, 10, 0);
             filterFieldBox.Items.AddRange(new object[] { "Creator name", "All fields", "URL", "Prize pool", "Ticket", "Promocode", "Minimum deposit", "Deadline" });
-            filterFieldBox.SelectedIndex = 0;
+            filterFieldBox.SelectedIndex = 1;
             filterFieldBox.SelectedIndexChanged += delegate { if (grid != null) Render(); };
             filterPanel.Controls.Add(filterFieldBox, 0, 0);
 
@@ -653,6 +691,7 @@ namespace SkinClubGiveawayDesktop
             context.Controls.Add(viewTitle, 0, 0);
 
             viewSubtitle = new GlassLabel();
+            viewSubtitle.UseMnemonic = false;
             viewSubtitle.Text = "";
             viewSubtitle.Dock = DockStyle.Fill;
             viewSubtitle.Margin = new Padding(0);
@@ -837,6 +876,9 @@ namespace SkinClubGiveawayDesktop
             Ui.DarkScrollBars(grid);
             logsPanel.Controls.Add(logText);
             content.Controls.Add(logsPanel);
+            syncPanel = new QrSyncTabView(syncService, delegate { return data; });
+            syncPanel.Visible = false;
+            content.Controls.Add(syncPanel);
             cardInner.Controls.Add(content, 0, 1);
 
             // ---- Status bar ----
@@ -1288,6 +1330,7 @@ namespace SkinClubGiveawayDesktop
                     item.Joined = false;
                     item.JoinedAt = null;
                     DataStore.Save(data);
+                    if (syncService != null) syncService.RecordPrimaryJoinedEdit(url, false);
                     scanStatus.Text = "Removed from Joined";
                     scanStatus.ForeColor = Muted;
                     Render();
@@ -1297,6 +1340,7 @@ namespace SkinClubGiveawayDesktop
                     item.Joined = true;
                     item.JoinedAt = DateTime.UtcNow.ToString("o");
                     DataStore.Save(data);
+                    if (syncService != null) syncService.RecordPrimaryJoinedEdit(url, true);
                     scanStatus.Text = "Saved to Joined";
                     scanStatus.ForeColor = Success;
                     Render();
@@ -1662,13 +1706,24 @@ namespace SkinClubGiveawayDesktop
             return false;
         }
 
-        // Switches to one view: Creator (all false), Quizzes, Joined, History or Logs.
+        // Switches to one view: Creator (all false), Quizzes, Joined, History, Logs or QR Sync.
         private void ShowView(bool quizzes, bool joined, bool history, bool logs)
         {
             showingQuizzes = quizzes;
             showingJoined = joined;
             showingHistory = history;
             showingLogs = logs;
+            showingSync = false;
+            Render();
+        }
+
+        private void ShowSyncTab()
+        {
+            showingQuizzes = false;
+            showingJoined = false;
+            showingHistory = false;
+            showingLogs = false;
+            showingSync = true;
             Render();
         }
 
@@ -1691,10 +1746,11 @@ namespace SkinClubGiveawayDesktop
 
         private void ApplyViewTheme()
         {
-            SetTab(activeButton, !showingHistory && !showingJoined && !showingLogs && !showingQuizzes);
+            SetTab(activeButton, !showingHistory && !showingJoined && !showingLogs && !showingQuizzes && !showingSync);
             SetTab(quizzesButton, showingQuizzes);
             SetTab(joinedButton, showingJoined);
             SetTab(historyButton, showingHistory);
+            SetTab(syncButton, showingSync);
             SetTab(logsButton, showingLogs);
             viewTitle.ForeColor = TextColor;
         }
@@ -1737,15 +1793,16 @@ namespace SkinClubGiveawayDesktop
         {
             if (IsDisposed || Disposing) return;
             filterTimer.Stop();
-            if (!showingLogs) SwitchSortForView();
-            if (!full && !showingLogs && filterBox.TextLength > 0)
+            if (!showingLogs && !showingSync) SwitchSortForView();
+            if (!full && !showingLogs && !showingSync && filterBox.TextLength > 0)
             {
                 RebuildRows();
                 return;
             }
             logsPanel.Visible = showingLogs;
-            grid.Visible = !showingLogs;
-            filterPanelRef.Visible = !showingLogs;
+            if (syncPanel != null) syncPanel.Visible = showingSync;
+            grid.Visible = !showingLogs && !showingSync;
+            filterPanelRef.Visible = !showingLogs && !showingSync;
             logActions.Visible = showingLogs;
             int ac = data.Items.Count(delegate(GiveawayItem i) { return string.Equals(i.Status, "active", StringComparison.OrdinalIgnoreCase) && !i.Joined; });
             List<GiveawayItem> endedItems = data.Items.Where(delegate(GiveawayItem i) { return string.Equals(i.Status, "ended", StringComparison.OrdinalIgnoreCase) && !i.Joined; }).ToList();
@@ -1759,7 +1816,7 @@ namespace SkinClubGiveawayDesktop
             SetTabText(historyButton, "History", hc);
             SetTabText(joinedButton, "Joined", jc);
             UpdateStats(ac, jc);
-            if (!showingLogs) ApplyColumnsForView();
+            if (!showingLogs && !showingSync) ApplyColumnsForView();
 
             if (showingQuizzes)
             {
@@ -1781,6 +1838,11 @@ namespace SkinClubGiveawayDesktop
                     ? "Most recently ended first  \u00b7  each creator's latest giveaway  \u00b7  older ones stay saved (see Settings)"
                     : "The " + AppSettings.Current.HistoryLimit + " most recent ended giveaways  \u00b7  older ones are removed automatically";
             }
+            else if (showingSync)
+            {
+                viewTitle.Text = "SYNC";
+                viewSubtitle.Text = "Wireless Wi-Fi & QR sync  \u00b7  no USB required  \u00b7  multi-user IDs stay separate";
+            }
             else
             {
                 viewTitle.Text = "CREATOR GIVEAWAYS";
@@ -1794,6 +1856,13 @@ namespace SkinClubGiveawayDesktop
                 viewTitle.ForeColor = TextColor;
                 logsPanel.BringToFront();
                 UpdateLogs();
+                return;
+            }
+            if (showingSync)
+            {
+                viewTitle.ForeColor = TextColor;
+                syncPanel.BringToFront();
+                syncPanel.RefreshState();
                 return;
             }
             RebuildRows();

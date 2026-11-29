@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.4.1] - 2026-11-29
+
+### Desktop (Windows)
+- **Embedded Wireless & QR Sync (`Sync` view):** Moved wireless sync directly into the main window (`SETTINGS | SYNC | ADD LINKS | REFRESH | DEEP SEARCH` header order), removing any need for a separate companion tool or USB cable.
+- **QR Code Pairing & In-App APK Installer:** Generates a live QR code on the left panel to pair Android phones over Wi-Fi (`port 47821`) or toggle to an APK download QR code so phones on the same LAN can download `SkinClubGWFinder-Mobile.apk` directly.
+- **Multi-User Profile Isolation (`SCU-XXXXXXXX`):** Supports creating, renaming, and switching isolated sync user profiles with separate per-user giveaway/quiz/joined data and conflict-safe merge rules.
+- **Import & Export Giveaway List:** Added JSON giveaway list import/export alongside Wi-Fi phone scanning and one-click Windows Firewall port rule configuration.
+- **UI & Default Filter Polish:** Changed default search filter to `All fields`, aligned the Sync profile/action button grids evenly, and fixed button/picker flat-panel backgrounds (`Ui.ResolveOpaqueBackColor`) so chamfered controls render cleanly with zero corner or shadow artifacts.
+
+### Android Mobile App (`v2.4.1`)
+- **Full Feature Parity & Optimization:** Native Kotlin + Jetpack Compose companion & standalone Android app (minSdk 26 / targetSdk 36) with all 5 tabs (`Creator`, `Quizzes`, `Joined`, `History`, `Logs`), dashboard stats strip, per-tab sort memory, `All fields` default search filter, standalone online scanner + `WebView` renderer fallback, and `R8` optimization (`~2.5 MB` release APK).
+- **Wireless QR & Wi-Fi Sync:** CameraX + ZXing QR pairing, Show My QR, quick one-tap Re-Sync, local Wi-Fi server/discovery, conflict-free join/unjoin timestamp resolution, and multi-user profile management.
+- **Fullscreen Adaptive Icon & Premium Startup Splash:** Full-bleed edge-to-edge adaptive & legacy launcher icons (`mipmap-anydpi-v26` + full-bleed `ic_launcher.png` with zero white borders) paired with Android 12–15 `windowSplashScreen` integration and an animated neon Compose launch reveal (`StartupSplashOverlay`).
+
 ## [2.3.1] - 2026-11-13
 
 - Fixed: closed quizzes were listed alphabetically, so a quiz that had just ended could land anywhere. Each quiz's real end time is now saved (closed quizzes read it once from their own page), and the Quizzes tab lists live quizzes first, then closed ones from the most recently ended to the oldest. Closed quizzes show their end date and "ended today", "ended yesterday" or "N days ago".

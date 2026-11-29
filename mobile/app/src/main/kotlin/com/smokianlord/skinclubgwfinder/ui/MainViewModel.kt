@@ -1,0 +1,1233 @@
+package com.smokianlord.skinclubgwfinder.ui
+
+import android.app.Application
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import androidx.compose.runtime.Immutable
+import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.viewModelScope
+import com.smokianlord.skinclubgwfinder.data.ActivityLog
+import com.smokianlord.skinclubgwfinder.data.DataStore
+import com.smokianlord.skinclubgwfinder.data.JsonCodec
+import com.smokianlord.skinclubgwfinder.model.AppData
+import com.smokianlord.skinclubgwfinder.model.AppSettings
+import com.smokianlord.skinclubgwfinder.model.FilterField
+import com.smokianlord.skinclubgwfinder.model.GiveawayItem
+import com.smokianlord.skinclubgwfinder.model.MainTab
+import com.smokianlord.skinclubgwfinder.model.ProfilesState
+import com.smokianlord.skinclubgwfinder.model.QrSyncPayload
+import com.smokianlord.skinclubgwfinder.model.SortColumn
+import com.smokianlord.skinclubgwfinder.model.SortState
+import com.smokianlord.skinclubgwfinder.model.SyncMeta
+import com.smokianlord.skinclubgwfinder.model.UserProfile
+import com.smokianlord.skinclubgwfinder.scanner.GiveawayInfo
+import com.smokianlord.skinclubgwfinder.scanner.ScanProgress
+import com.smokianlord.skinclubgwfinder.scanner.ScannerEngine
+import com.smokianlord.skinclubgwfinder.scanner.ScannerParsing
+import com.smokianlord.skinclubgwfinder.scanner.ScannerQuizzes
+import com.smokianlord.skinclubgwfinder.scanner.WebRenderer
+import com.smokianlord.skinclubgwfinder.sync.MobileSyncServer
+import com.smokianlord.skinclubgwfinder.sync.QrHelper
+import com.smokianlord.skinclubgwfinder.sync.SyncClient
+import com.smokianlord.skinclubgwfinder.sync.SyncMerger
+import com.smokianlord.skinclubgwfinder.sync.WirelessApplyPayload
+import com.smokianlord.skinclubgwfinder.sync.WirelessExportSnapshot
+import com.smokianlord.skinclubgwfinder.util.DateUtils
+import com.smokianlord.skinclubgwfinder.util.NotificationHelper
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import java.math.BigDecimal
+import java.security.MessageDigest
+import java.time.Instant
+import java.time.LocalDate
+import java.util.Locale
+
+@Immutable
+data class DashboardStats(
+    val activeCount: Int = 0,
+    val activeSubtitle: String = "Deep Search finds new ones",
+    val endingCount: Int = 0,
+    val endingSubtitle: String = "Nothing about to close",
+    val joinedCount: Int = 0,
+    val joinedSubtitle: String = "Tap + on a giveaway to save it",
+    val cheapestValue: String = "–",
+    val cheapestSubtitle: String = "No deposit known yet"
+)
+
+@Immutable
+data class TabCounts(
+    val creator: Int = 0,
+    val quizzes: Int = 0,
+    val joined: Int = 0,
+    val history: Int = 0
+)
+
+enum class StatusTone { NORMAL, SUCCESS, WARNING, ERROR }
+
+@Immutable
+data class MainUiState(
+    val activeTab: MainTab = MainTab.CREATOR,
+    val items: List<GiveawayItem> = emptyList(),
+    val counts: TabCounts = TabCounts(),
+    val stats: DashboardStats = DashboardStats(),
+    val searchQuery: String = "",
+    val filterField: FilterField = FilterField.ALL_FIELDS,
+    val sortState: SortState = SortState(SortColumn.CREATOR, true),
+    val scanning: Boolean = false,
+    val syncing: Boolean = false,
+    val statusText: String = "Ready",
+    val statusTone: StatusTone = StatusTone.NORMAL,
+    val lastCheckedText: String = "Last checked: never",
+    val viewTitle: String = "CREATOR GIVEAWAYS",
+    val viewSubtitle: String = "Running and not joined yet",
+    val scanProgress: ScanProgress = ScanProgress(),
+    val settings: AppSettings = AppSettings(),
+    val syncMeta: SyncMeta = SyncMeta(),
+    val activeProfile: UserProfile = UserProfile("", "My Profile", ""),
+    val profiles: List<UserProfile> = emptyList(),
+    val pendingQrMismatch: QrSyncPayload? = null,
+    val usbBridgeOnline: Boolean = false,
+    val wirelessListening: Boolean = false,
+    val wirelessAddress: String = "",
+    val wirelessPcSeen: Boolean = false,
+    val toastMessage: String? = null,
+    val infoDialogTitle: String? = null,
+    val infoDialogMessage: String? = null,
+    val initialLoaded: Boolean = false
+)
+
+class MainViewModel(application: Application) : AndroidViewModel(application) {
+    private val dataStore = DataStore(application)
+    @Volatile private var profilesState: ProfilesState = ProfilesState("", "", emptyList())
+    @Volatile private var appData: AppData = AppData()
+    @Volatile private var settings: AppSettings = AppSettings()
+    @Volatile private var syncMeta: SyncMeta = SyncMeta()
+
+    private val sortByView = mutableMapOf(
+        MainTab.CREATOR to SortState(SortColumn.CREATOR, true),
+        MainTab.JOINED to SortState(SortColumn.CREATOR, true),
+        MainTab.HISTORY to SortState(SortColumn.DEADLINE, false),
+        MainTab.QUIZZES to SortState(SortColumn.DEADLINE, true)
+    )
+
+    private val endingNotified = HashSet<String>()
+    private var lastAutoDeepAttemptUtc: Instant? = null
+    private var autoLoopJob: Job? = null
+    private var progressJob: Job? = null
+    private var toastClearJob: Job? = null
+    private var wirelessWaitJob: Job? = null
+    private var renderJob: Job? = null
+    private val syncMutex = Mutex()
+    private val storeMutex = Mutex()
+    @Volatile private var syncRequestedFlag: Boolean = false
+    @Volatile private var lastPcPingMs: Long = 0L
+    @Volatile private var initialLoadCompleted: Boolean = false
+
+    private fun currentActiveProfile(): UserProfile {
+        return profilesState.profiles.firstOrNull { it.userId == profilesState.activeUserId }
+            ?: profilesState.profiles.firstOrNull()
+            ?: UserProfile(profilesState.activeUserId, "My Profile", "")
+    }
+
+    private fun currentWirelessSnapshot(): WirelessExportSnapshot {
+        val active = currentActiveProfile()
+        val expectedPcToken = QrHelper.parseQrPayload(syncMeta.lastPairedQrJson)?.token.orEmpty()
+        return WirelessExportSnapshot(
+            userId = active.userId,
+            userName = active.displayName,
+            deviceId = syncMeta.deviceId,
+            pairToken = syncMeta.pairToken,
+            expectedPcToken = expectedPcToken,
+            data = appData,
+            joinedEdits = syncMeta.joinedEdits,
+            revision = computeDataRevision(),
+            syncRequested = syncRequestedFlag
+        )
+    }
+
+    private val wirelessServer = MobileSyncServer(
+        scope = viewModelScope,
+        getSnapshot = { currentWirelessSnapshot() },
+        onApplyFromRemote = { payload -> applyWirelessFromRemote(payload) },
+        onRemotePinged = {
+            val now = System.currentTimeMillis()
+            val shouldUpdate = now - lastPcPingMs > 2500L
+            lastPcPingMs = now
+            if (shouldUpdate) {
+                _uiState.update { it.copy(wirelessPcSeen = true) }
+            }
+        }
+    )
+
+    private val _uiState = MutableStateFlow(MainUiState(statusText = "Loading..."))
+    val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
+
+    val logsFlow: StateFlow<String> = ActivityLog.textFlow
+
+    init {
+        WebRenderer.init(application)
+        viewModelScope.launch {
+            val loaded = withContext(Dispatchers.IO) {
+                val pState = dataStore.loadProfilesState()
+                val loadedSettings = dataStore.loadSettings()
+                val loadedData = dataStore.load(loadedSettings)
+                val loadedMeta = dataStore.loadSyncMeta()
+                listOf(pState, loadedSettings, loadedData, loadedMeta)
+            }
+            profilesState = loaded[0] as ProfilesState
+            settings = loaded[1] as AppSettings
+            appData = loaded[2] as AppData
+            syncMeta = loaded[3] as SyncMeta
+            val active = currentActiveProfile()
+            ActivityLog.write(
+                "APP",
+                "Ready (Mobile v2.4.1). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
+            )
+            _uiState.update { it.copy(statusText = "Ready") }
+            refreshWirelessServerState()
+            initialLoadCompleted = true
+            render()
+            startAutoTimer()
+            probeUsbBridgeSilent()
+        }
+    }
+
+    fun selectTab(tab: MainTab) {
+        val currentTab = _uiState.value.activeTab
+        if (currentTab != MainTab.LOGS && tab != currentTab) {
+            sortByView[currentTab] = _uiState.value.sortState
+        }
+        val nextSort = sortByView[tab] ?: SortState(SortColumn.CREATOR, true)
+        _uiState.update { it.copy(activeTab = tab, sortState = nextSort) }
+        render()
+    }
+
+    fun updateSearchQuery(query: String) {
+        _uiState.update { it.copy(searchQuery = query) }
+        render()
+    }
+
+    fun updateFilterField(field: FilterField) {
+        _uiState.update { it.copy(filterField = field) }
+        render()
+    }
+
+    fun selectSortColumn(col: SortColumn) {
+        val tab = _uiState.value.activeTab
+        val cur = _uiState.value.sortState
+        val next = if (cur.column == col) {
+            cur.copy(ascending = !cur.ascending)
+        } else {
+            val defaultAsc = !((tab == MainTab.HISTORY && col == SortColumn.DEADLINE) ||
+                (tab == MainTab.QUIZZES && col == SortColumn.TICKET))
+            SortState(col, defaultAsc)
+        }
+        sortByView[tab] = next
+        _uiState.update { it.copy(sortState = next) }
+        render()
+    }
+
+    fun toggleJoin(item: GiveawayItem) {
+        if (_uiState.value.scanning) {
+            showToast("Wait for scan to finish")
+            return
+        }
+        val tab = _uiState.value.activeTab
+        val key = GiveawayInfo.giveawayKey(item.url)
+        val nowIso = DateUtils.nowUtcIso()
+
+        val updatedItems = appData.items.map { existing ->
+            if (GiveawayInfo.giveawayKey(existing.url) != key) existing
+            else if (tab == MainTab.JOINED || existing.joined) {
+                existing.copy(joined = false, joinedAt = null, joinedUpdatedAt = nowIso)
+            } else {
+                existing.copy(joined = true, joinedAt = nowIso, joinedUpdatedAt = nowIso)
+            }
+        }
+        val newJoinedState = updatedItems.firstOrNull { GiveawayInfo.giveawayKey(it.url) == key }?.joined ?: false
+        val updatedData = appData.copy(items = updatedItems)
+        appData = updatedData
+
+        val msg = if (newJoinedState) "Saved to Joined" else "Removed from Joined"
+        _uiState.update {
+            it.copy(
+                statusText = msg,
+                statusTone = if (newJoinedState) StatusTone.SUCCESS else StatusTone.NORMAL
+            )
+        }
+        showToast(if (newJoinedState) "SAVED TO JOINED" else "REMOVED FROM JOINED")
+        render()
+
+        val settingsSnap = settings
+        viewModelScope.launch(Dispatchers.IO) {
+            storeMutex.withLock {
+                dataStore.save(updatedData, settingsSnap)
+                val updatedMeta = dataStore.recordJoinedEdit(key, newJoinedState, nowIso)
+                syncMeta = updatedMeta
+            }
+        }
+    }
+
+    fun copyText(value: String, label: String) {
+        if (value.isBlank() || value == "-") {
+            showToast("Nothing to copy")
+            return
+        }
+        val ctx = getApplication<Application>()
+        val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+        cm.setPrimaryClip(ClipData.newPlainText(label, value))
+        showToast(label)
+    }
+
+    fun openUrl(url: String) {
+        val trimmed = url.trim()
+        val parsed = try { Uri.parse(trimmed) } catch (_: Exception) { null }
+        val scheme = parsed?.scheme?.lowercase(Locale.ROOT)
+        if (parsed == null || (scheme != "http" && scheme != "https")) {
+            showToast("Not a valid web link")
+            return
+        }
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, parsed).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            getApplication<Application>().startActivity(intent)
+        } catch (e: Exception) {
+            ActivityLog.write("ERROR", "Could not open URL $trimmed: ${e.message}")
+            showToast("Could not open browser")
+        }
+    }
+
+    fun clearLogs() {
+        ActivityLog.clear()
+        render()
+    }
+
+    fun copyLogs() {
+        val text = ActivityLog.snapshot()
+        if (text.isBlank()) {
+            showToast("Logs are empty")
+            return
+        }
+        copyText(text, "LOGS COPIED")
+    }
+
+    fun dismissInfoDialog() {
+        _uiState.update { it.copy(infoDialogTitle = null, infoDialogMessage = null) }
+    }
+
+    fun refresh(manual: Boolean = true) {
+        if (_uiState.value.scanning) return
+        viewModelScope.launch {
+            val before = activeKeys()
+            val firstScan = appData.lastScan.isNullOrBlank()
+            setScanning(true, if (manual) "Checking tickets and deadlines..." else "Refreshing live status...")
+            try {
+                ScannerEngine.quickRefresh = manual
+                val snapshot = appData.copy()
+                val refreshed = withContext(Dispatchers.IO) {
+                    ScannerEngine.refreshSaved(snapshot, settings)
+                }
+                appData = ScannerEngine.applyScanResults(appData, refreshed)
+                appData = dataStore.save(appData, settings)
+                render()
+                if (!manual && !firstScan) notifyChanges(before)
+                if (manual) showToast("REFRESH COMPLETE")
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Refresh failed: ${e.message}")
+                if (manual) {
+                    _uiState.update {
+                        it.copy(
+                            infoDialogTitle = "Refresh failed",
+                            infoDialogMessage = e.message ?: "Network error while refreshing"
+                        )
+                    }
+                }
+            } finally {
+                ScannerEngine.quickRefresh = false
+                setScanning(false, "Ready")
+            }
+        }
+    }
+
+    fun deepSearch(manual: Boolean = true) {
+        if (_uiState.value.scanning) return
+        viewModelScope.launch {
+            val before = activeKeys()
+            val firstScan = appData.lastScan.isNullOrBlank()
+            setScanning(
+                true,
+                if (manual) "Deep searching partners, YouTube, Telegram and web..."
+                else "Searching for new giveaways..."
+            )
+            var doneText = "Ready"
+            var doneTone = StatusTone.NORMAL
+            try {
+                ScannerEngine.recheckDeadlines = manual
+                val snapshot = appData.copy()
+                val scanned = withContext(Dispatchers.IO) {
+                    ScannerEngine.deepScan(snapshot, settings)
+                }
+                appData = ScannerEngine.applyScanResults(appData, scanned)
+                appData = dataStore.save(appData, settings)
+                render()
+                if (!manual && !firstScan) notifyChanges(before)
+
+                val ac = appData.items.count { it.status.equals("active", ignoreCase = true) && !it.joined }
+                val unreachable = ScannerEngine.lastUnreachable
+                val failures = ScannerEngine.lastDiscoveryFailures
+                val incomplete = unreachable > 0 || failures > 0
+                doneText = buildString {
+                    append("Deep Search complete · $ac active giveaway${if (ac == 1) "" else "s"}")
+                    if (unreachable > 0) append(" · $unreachable unreachable")
+                    if (failures > 0) append(" · $failures source(s) unreadable")
+                    if (incomplete) append(" (see Logs)")
+                }
+                doneTone = if (incomplete) StatusTone.WARNING else StatusTone.SUCCESS
+                showToast("DEEP SEARCH COMPLETE")
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "${if (manual) "Deep Search" else "Auto Deep Search"} failed: ${e.message}")
+                doneText = "Deep Search failed"
+                doneTone = StatusTone.ERROR
+                if (manual) {
+                    _uiState.update {
+                        it.copy(
+                            infoDialogTitle = "Deep Search failed",
+                            infoDialogMessage = e.message ?: "Check internet connection and try again"
+                        )
+                    }
+                }
+            } finally {
+                ScannerEngine.recheckDeadlines = false
+                setScanning(false, doneText, doneTone)
+            }
+        }
+    }
+
+    fun addLinks(rawInput: String) {
+        if (_uiState.value.scanning) {
+            showToast("Scan in progress")
+            return
+        }
+        val (links, rejected) = ScannerParsing.parseLinkList(rawInput)
+        if (links.isEmpty()) {
+            if (rejected.isNotEmpty()) {
+                _uiState.update {
+                    it.copy(
+                        infoDialogTitle = "Invalid link",
+                        infoDialogMessage = "No giveaway links were found. Use direct dated links, for example:\nhttps://creator.club/011126/"
+                    )
+                }
+            }
+            return
+        }
+
+        viewModelScope.launch {
+            setScanning(true, if (links.size == 1) "Checking 1 giveaway link..." else "Checking ${links.size} giveaway links...")
+            try {
+                val knownMap = appData.items.associateBy { GiveawayInfo.giveawayKey(it.url) }
+                val validated = withContext(Dispatchers.IO) {
+                    ScannerEngine.validateMany(links, knownMap, settings)
+                }
+                val mutable = appData.items.toMutableList()
+                ScannerEngine.mergeItems(mutable, validated)
+                appData = dataStore.save(appData.copy(items = mutable), settings)
+                render()
+
+                val active = validated.count { it.status == "active" }
+                val ended = validated.count { it.status == "ended" }
+                val other = validated.size - active - ended
+                val summary = ArrayList<String>()
+                if (active > 0) summary.add("$active running giveaway${if (active == 1) "" else "s"} added to Creator.")
+                if (ended > 0) summary.add("$ended ended giveaway${if (ended == 1) "" else "s"} saved in History.")
+                if (other > 0) {
+                    val sample = validated.filter { it.status != "active" && it.status != "ended" }
+                        .take(5).joinToString(", ") { GiveawayInfo.shortUrl(it.url) }
+                    summary.add("$other page(s) saved but could not be checked yet: $sample")
+                }
+                if (rejected.isNotEmpty()) {
+                    summary.add("${rejected.size} piece(s) skipped (not a dated .club giveaway link).")
+                }
+                _uiState.update {
+                    it.copy(
+                        infoDialogTitle = if (links.size == 1) "Link added" else "Links added",
+                        infoDialogMessage = summary.joinToString("\n\n")
+                    )
+                }
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Add link failed: ${e.message}")
+                _uiState.update {
+                    it.copy(
+                        infoDialogTitle = "Add links failed",
+                        infoDialogMessage = e.message ?: "Could not check links"
+                    )
+                }
+            } finally {
+                setScanning(false, "Ready")
+            }
+        }
+    }
+
+    fun saveSettings(updated: AppSettings) {
+        settings = dataStore.saveSettings(updated)
+        appData = dataStore.save(appData, settings)
+        refreshWirelessServerState()
+        startAutoTimer()
+        render()
+        showToast("SETTINGS SAVED")
+    }
+
+    fun refreshWirelessServerState() {
+        if (settings.wirelessSyncEnabled) {
+            wirelessServer.start(settings.syncPort)
+        } else {
+            wirelessServer.stop()
+        }
+        val ips = MobileSyncServer.localWifiAddresses()
+        val address = ips.firstOrNull()?.let { "$it:${settings.syncPort}" }.orEmpty()
+        val pcRecent = (System.currentTimeMillis() - lastPcPingMs) < 12_000L
+        _uiState.update {
+            it.copy(
+                wirelessListening = settings.wirelessSyncEnabled,
+                wirelessAddress = address,
+                wirelessPcSeen = pcRecent
+            )
+        }
+    }
+
+    private fun reloadActiveProfileState() {
+        profilesState = dataStore.loadProfilesState()
+        appData = dataStore.load(settings)
+        syncMeta = dataStore.loadSyncMeta()
+        refreshWirelessServerState()
+        render()
+    }
+
+    fun createUserProfile(displayName: String) {
+        val created = dataStore.createProfile(displayName)
+        ActivityLog.write("USER", "Created profile ${created.displayName} (${created.userId})")
+        reloadActiveProfileState()
+        showToast("USER ${created.displayName.uppercase()}")
+    }
+
+    fun switchUserProfile(userId: String) {
+        val switched = dataStore.switchProfile(userId)
+        ActivityLog.write("USER", "Switched to profile ${switched.displayName} (${switched.userId})")
+        reloadActiveProfileState()
+        showToast("SWITCHED TO ${switched.displayName.uppercase()}")
+    }
+
+    fun renameUserProfile(userId: String, newName: String) {
+        val renamed = dataStore.renameProfile(userId, newName)
+        ActivityLog.write("USER", "Renamed profile ${renamed.userId} to ${renamed.displayName}")
+        reloadActiveProfileState()
+        showToast("PROFILE RENAMED")
+    }
+
+    fun buildMyQrJson(): String {
+        val active = currentActiveProfile()
+        val urls = MobileSyncServer.localWifiAddresses().map { "http://$it:${settings.syncPort}" }
+        return QrHelper.buildQrJson(
+            userId = active.userId,
+            userName = active.displayName,
+            deviceId = syncMeta.deviceId,
+            token = syncMeta.pairToken,
+            urls = urls,
+            port = settings.syncPort
+        )
+    }
+
+    fun dismissQrMismatch() {
+        _uiState.update { it.copy(pendingQrMismatch = null) }
+    }
+
+    fun handleScannedQr(raw: String) {
+        val payload = QrHelper.parseQrPayload(raw)
+        if (payload == null) {
+            _uiState.update {
+                it.copy(
+                    infoDialogTitle = "Invalid QR Code",
+                    infoDialogMessage = "This QR code or text is not a valid SkinClub GW Finder sync code."
+                )
+            }
+            return
+        }
+        val firstUrl = payload.urls.firstOrNull().orEmpty()
+        if (firstUrl.endsWith("/download", ignoreCase = true) || firstUrl.endsWith("/app.apk", ignoreCase = true)) {
+            openUrl(firstUrl)
+            return
+        }
+        val active = currentActiveProfile()
+        if (payload.userId.isBlank() || payload.userId.equals(active.userId, ignoreCase = true)) {
+            executeQrSync(payload)
+        } else {
+            _uiState.update { it.copy(pendingQrMismatch = payload) }
+        }
+    }
+
+    fun resolveQrMismatchMerge() {
+        val qr = _uiState.value.pendingQrMismatch ?: return
+        _uiState.update { it.copy(pendingQrMismatch = null) }
+        val active = currentActiveProfile()
+        val unified = dataStore.mergeProfileInto(
+            sourceUserId = active.userId,
+            targetUserId = qr.userId,
+            targetName = qr.userName.ifBlank { active.displayName },
+            settings = settings
+        )
+        ActivityLog.write("USER", "Merged ${active.userId} into ${unified.displayName} (${unified.userId})")
+        reloadActiveProfileState()
+        executeQrSync(qr)
+    }
+
+    fun resolveQrMismatchSwitchProfile() {
+        val qr = _uiState.value.pendingQrMismatch ?: return
+        _uiState.update { it.copy(pendingQrMismatch = null) }
+        val profile = dataStore.createProfile(qr.userName.ifBlank { qr.userId }, qr.userId)
+        ActivityLog.write("USER", "Activated separate profile ${profile.displayName} (${profile.userId})")
+        reloadActiveProfileState()
+        executeQrSync(qr)
+    }
+
+    fun resolveQrMismatchKeepCurrent() {
+        val qr = _uiState.value.pendingQrMismatch ?: return
+        _uiState.update { it.copy(pendingQrMismatch = null) }
+        executeQrSync(qr)
+    }
+
+    fun quickReSyncLastQr() {
+        val paired = QrHelper.parseQrPayload(syncMeta.lastPairedQrJson)
+        if (paired != null) {
+            executeQrSync(paired)
+            return
+        }
+        val custom = settings.customSyncUrl.trim()
+        if (custom.isNotEmpty()) {
+            syncOverUsbOrLan(custom)
+            return
+        }
+        _uiState.update {
+            it.copy(
+                infoDialogTitle = "No Saved QR Pairing Yet",
+                infoDialogMessage = "Tap 'Scan QR Code to Sync' once to pair with PC or another phone. After pairing, Quick Re-Sync works in one tap."
+            )
+        }
+    }
+
+    private fun executeQrSync(qr: QrSyncPayload) {
+        if (_uiState.value.syncing) return
+        val qrSnapshotJson = QrHelper.buildQrJson(
+            userId = qr.userId,
+            userName = qr.userName,
+            deviceId = qr.deviceId,
+            token = qr.token,
+            urls = qr.urls,
+            port = qr.port
+        )
+        syncMeta = dataStore.saveSyncMeta(syncMeta.copy(lastPairedQrJson = qrSnapshotJson))
+        _uiState.update {
+            it.copy(
+                syncing = true,
+                statusText = "Syncing via QR Wi-Fi...",
+                statusTone = StatusTone.NORMAL
+            )
+        }
+        viewModelScope.launch {
+            val active = currentActiveProfile()
+            try {
+                val res = SyncClient.syncWithQrPayload(
+                    qr = qr,
+                    userId = active.userId,
+                    userName = active.displayName,
+                    deviceId = syncMeta.deviceId,
+                    localData = appData,
+                    joinedEdits = syncMeta.joinedEdits
+                )
+                val pcLimit = res.pcHistoryLimit
+                if (pcLimit != null && pcLimit > settings.historyLimit) {
+                    settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
+                }
+                appData = dataStore.save(res.mergedData, settings)
+                val nowIso = DateUtils.nowUtcIso()
+                val detail = buildString {
+                    append("+${res.addedFromPc} new, ${res.updatedItems} updated, ${res.quizzesCount} quizzes.")
+                    if (res.message.isNotBlank()) append(" ${res.message}")
+                }
+                syncMeta = dataStore.saveSyncMeta(
+                    syncMeta.copy(
+                        lastSyncAt = nowIso,
+                        lastSyncStatus = if (res.pendingQueuedOnPc) "QR synced (PC app running)" else "QR Wi-Fi synced",
+                        lastSyncDetails = detail,
+                        lastPairedQrJson = qrSnapshotJson
+                    )
+                )
+                lastPcPingMs = System.currentTimeMillis()
+                _uiState.update {
+                    it.copy(
+                        wirelessPcSeen = true,
+                        statusText = "QR Wi-Fi sync complete",
+                        statusTone = StatusTone.SUCCESS
+                    )
+                }
+                showToast("QR SYNC COMPLETE")
+                render()
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "QR wireless sync failed (${qr.urls.joinToString()}): ${e.message}")
+                syncMeta = dataStore.saveSyncMeta(
+                    syncMeta.copy(
+                        lastSyncStatus = "QR sync failed",
+                        lastSyncDetails = e.message ?: "Connection failed"
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        statusText = "Wi-Fi sync could not connect",
+                        statusTone = StatusTone.WARNING,
+                        infoDialogTitle = "Could Not Reach Sync Partner",
+                        infoDialogMessage = buildString {
+                            append("Make sure PC and phone are on the same Wi-Fi.\n\n")
+                            append("If syncing with PC (SkinClubSync.exe):\n")
+                            append("1. Click 'Allow Wi-Fi Firewall' on PC once, OR\n")
+                            append("2. Click 'Scan Wi-Fi for Phone' on PC so PC pulls directly from this phone.\n\n")
+                            append("Tried: ${qr.urls.joinToString(", ")}\n")
+                            append("Details: ${e.message}")
+                        }
+                    )
+                }
+                render()
+            } finally {
+                _uiState.update { it.copy(syncing = false) }
+            }
+        }
+    }
+
+    private suspend fun applyWirelessFromRemote(payload: WirelessApplyPayload): WirelessExportSnapshot = syncMutex.withLock {
+        val pcLimit = payload.pcHistoryLimit
+        if (pcLimit != null && pcLimit > settings.historyLimit) {
+            settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
+        }
+        val merged = SyncMerger.merge(appData, payload.pcData, syncMeta.joinedEdits, payload.pcEdits)
+        appData = dataStore.save(merged.mergedData, settings)
+        val nowIso = DateUtils.nowUtcIso()
+        val detail = buildString {
+            append("+${merged.addedFromRemote} new, ${merged.updatedCount} updated, ${merged.mergedData.quizzes.size} quizzes.")
+            if (payload.message.isNotBlank()) append(" ${payload.message}")
+        }
+        syncMeta = dataStore.saveSyncMeta(
+            syncMeta.copy(
+                lastSyncAt = nowIso,
+                lastSyncStatus = if (payload.pendingQueuedOnPc) "Synced wirelessly (PC app running)" else "Synced wirelessly",
+                lastSyncDetails = detail
+            )
+        )
+        syncRequestedFlag = false
+        lastPcPingMs = System.currentTimeMillis()
+        ActivityLog.write("SYNC", "Wireless sync applied: $detail")
+        withContext(Dispatchers.Main) {
+            _uiState.update {
+                it.copy(
+                    syncing = false,
+                    wirelessPcSeen = true,
+                    statusText = "Wireless sync complete",
+                    statusTone = StatusTone.SUCCESS
+                )
+            }
+            showToast("SYNCED WIRELESSLY")
+            render()
+        }
+        return@withLock currentWirelessSnapshot()
+    }
+
+    private fun computeDataRevision(): String {
+        val sb = StringBuilder()
+        sb.append(appData.lastScan.orEmpty()).append('|')
+        sb.append(appData.lastDeepScan.orEmpty()).append('|')
+        sb.append(appData.items.size).append('|')
+        sb.append(appData.quizzes.size).append('|')
+        for (i in appData.items) {
+            sb.append(GiveawayInfo.giveawayKey(i.url)).append(':')
+                .append(i.joined).append(':')
+                .append(i.joinedUpdatedAt.orEmpty()).append(':')
+                .append(i.lastChecked.orEmpty()).append(';')
+        }
+        val digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
+        return digest.take(8).joinToString("") { "%02x".format(it) }
+    }
+
+    fun probeUsbBridgeSilent() {
+        refreshWirelessServerState()
+        viewModelScope.launch {
+            val url = SyncClient.buildUsbUrl(settings.syncPort)
+            val alive = SyncClient.checkBridge(url)
+            _uiState.update { it.copy(usbBridgeOnline = alive) }
+        }
+    }
+
+    fun syncOverUsbOrLan(overrideUrl: String? = null) {
+        if (_uiState.value.syncing) return
+        val targetUrl = overrideUrl?.trim().takeIf { !it.isNullOrBlank() }
+            ?: settings.customSyncUrl.takeIf { it.isNotBlank() }
+            ?: SyncClient.buildUsbUrl(settings.syncPort)
+
+        viewModelScope.launch {
+            val active = currentActiveProfile()
+            _uiState.update {
+                it.copy(
+                    syncing = true,
+                    statusText = "Syncing...",
+                    statusTone = StatusTone.NORMAL
+                )
+            }
+            try {
+                val res = SyncClient.syncWithEndpoint(
+                    baseUrl = targetUrl,
+                    deviceId = syncMeta.deviceId,
+                    localData = appData,
+                    joinedEdits = syncMeta.joinedEdits,
+                    userId = active.userId,
+                    userName = active.displayName
+                )
+                val pcLimit = res.pcHistoryLimit
+                if (pcLimit != null && pcLimit > settings.historyLimit) {
+                    settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
+                }
+                appData = dataStore.save(res.mergedData, settings)
+                val nowIso = DateUtils.nowUtcIso()
+                val detail = buildString {
+                    append("+${res.addedFromPc} new, ${res.updatedItems} updated, ${res.quizzesCount} quizzes.")
+                    if (res.message.isNotBlank()) append(" ${res.message}")
+                }
+                syncMeta = dataStore.saveSyncMeta(
+                    syncMeta.copy(
+                        lastSyncAt = nowIso,
+                        lastSyncStatus = if (res.pendingQueuedOnPc) "Synced PC -> Phone (PC app running)" else "Synced cleanly",
+                        lastSyncDetails = detail
+                    )
+                )
+                lastPcPingMs = System.currentTimeMillis()
+                _uiState.update {
+                    it.copy(
+                        usbBridgeOnline = targetUrl.startsWith("http://127.0.0.1"),
+                        wirelessPcSeen = true,
+                        statusText = "Sync complete",
+                        statusTone = StatusTone.SUCCESS
+                    )
+                }
+                showToast("SYNC COMPLETE")
+                render()
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Manual URL sync failed ($targetUrl): ${e.message}")
+                val isLocalUsb = targetUrl.startsWith("http://127.0.0.1")
+                val hint = if (isLocalUsb) {
+                    "Could not reach $targetUrl.\n\nTo sync wirelessly without USB, open SYNC and tap 'Scan QR Code to Sync'."
+                } else {
+                    "Could not reach $targetUrl.\n\nCheck Wi-Fi and click 'Allow Wi-Fi Firewall' in SkinClubSync.exe on your PC.\n(${e.message})"
+                }
+                syncMeta = dataStore.saveSyncMeta(
+                    syncMeta.copy(
+                        lastSyncStatus = "Sync failed",
+                        lastSyncDetails = e.message ?: "Connection failed"
+                    )
+                )
+                _uiState.update {
+                    it.copy(
+                        usbBridgeOnline = false,
+                        statusText = "Sync unreachable",
+                        statusTone = StatusTone.WARNING,
+                        infoDialogTitle = "Sync not connected",
+                        infoDialogMessage = hint
+                    )
+                }
+                render()
+            } finally {
+                _uiState.update { it.copy(syncing = false) }
+            }
+        }
+    }
+
+    fun importJsonAndMerge(jsonText: String) {
+        viewModelScope.launch {
+            try {
+                val imported = withContext(Dispatchers.Default) {
+                    JsonCodec.decodeAppData(jsonText)
+                }
+                val merged = SyncMerger.merge(appData, imported, syncMeta.joinedEdits, emptyMap())
+                appData = dataStore.save(merged.mergedData, settings)
+                val nowIso = DateUtils.nowUtcIso()
+                syncMeta = dataStore.saveSyncMeta(
+                    syncMeta.copy(
+                        lastSyncAt = nowIso,
+                        lastSyncStatus = "Imported giveaway list",
+                        lastSyncDetails = "+${merged.addedFromRemote} new, ${merged.updatedCount} updated, ${merged.mergedData.quizzes.size} quizzes."
+                    )
+                )
+                showToast("GIVEAWAY LIST IMPORTED")
+                render()
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Giveaway list import failed: ${e.message}")
+                _uiState.update {
+                    it.copy(
+                        infoDialogTitle = "Import failed",
+                        infoDialogMessage = "Selected file is not a valid SkinClub GW Finder giveaway list (${e.message})."
+                    )
+                }
+            }
+        }
+    }
+
+    fun exportDataJson(): String = dataStore.exportJson(appData)
+
+    private fun setScanning(value: Boolean, message: String, tone: StatusTone = if (value) StatusTone.WARNING else StatusTone.NORMAL) {
+        ActivityLog.write("APP", if (value) message else "Operation finished")
+        _uiState.update {
+            it.copy(
+                scanning = value,
+                statusText = message,
+                statusTone = tone,
+                scanProgress = ScannerEngine.currentProgress()
+            )
+        }
+        progressJob?.cancel()
+        if (value) {
+            progressJob = viewModelScope.launch {
+                while (isActive) {
+                    _uiState.update { it.copy(scanProgress = ScannerEngine.currentProgress()) }
+                    delay(400)
+                }
+            }
+        }
+    }
+
+    private fun startAutoTimer() {
+        autoLoopJob?.cancel()
+        autoLoopJob = viewModelScope.launch {
+            while (isActive) {
+                delay(settings.refreshMinutes * 60_000L)
+                if (!_uiState.value.scanning) {
+                    val now = Instant.now()
+                    if (ScannerEngine.autoDeepSearchDue(appData.lastDeepScan, lastAutoDeepAttemptUtc, settings.autoDeepSearchMinutes, now)) {
+                        lastAutoDeepAttemptUtc = now
+                        deepSearch(manual = false)
+                    } else {
+                        refresh(manual = false)
+                    }
+                }
+            }
+        }
+    }
+
+    private fun activeKeys(): Set<String> =
+        appData.items.filter { !it.joined && it.status.equals("active", ignoreCase = true) && it.url.isNotBlank() }
+            .map { it.url }
+            .toHashSet()
+
+    private fun notifyChanges(before: Set<String>) {
+        if (!settings.notifications) return
+        val ctx = getApplication<Application>()
+        val fresh = appData.items.filter {
+            !it.joined && it.status.equals("active", ignoreCase = true) && it.url.isNotBlank() && !before.contains(it.url)
+        }
+        if (fresh.isNotEmpty()) {
+            val names = fresh.take(4).joinToString(", ") { it.creator }
+            val title = if (fresh.size == 1) "New giveaway" else "${fresh.size} new giveaways"
+            val body = names + if (fresh.size > 4) " and more" else ""
+            NotificationHelper.showAlert(ctx, 1001, title, body)
+            return
+        }
+        val today = LocalDate.now()
+        val ending = appData.items.filter {
+            !it.joined && it.status.equals("active", ignoreCase = true) &&
+                it.url.isNotBlank() &&
+                DateUtils.parseLocalDate(it.deadline) == today &&
+                !endingNotified.contains(it.url)
+        }
+        if (ending.isNotEmpty()) {
+            ending.forEach { endingNotified.add(it.url) }
+            val title = if (ending.size == 1) "Giveaway ends today" else "${ending.size} giveaways end today"
+            val body = ending.take(4).joinToString(", ") { it.creator }
+            NotificationHelper.showAlert(ctx, 1002, title, body)
+        }
+    }
+
+    private fun showToast(text: String) {
+        toastClearJob?.cancel()
+        _uiState.update { it.copy(toastMessage = text) }
+        toastClearJob = viewModelScope.launch {
+            delay(1500)
+            _uiState.update { if (it.toastMessage == text) it.copy(toastMessage = null) else it }
+        }
+    }
+
+    private fun render() {
+        val curState = _uiState.value
+        val tab = curState.activeTab
+        val searchQuery = curState.searchQuery
+        val filterField = curState.filterField
+        val sortState = curState.sortState
+        val dataSnap = appData
+        val settingsSnap = settings
+        val syncMetaSnap = syncMeta
+        val activeProf = currentActiveProfile()
+        val allProfs = profilesState.profiles
+
+        renderJob?.cancel()
+        renderJob = viewModelScope.launch {
+            val result = withContext(Dispatchers.Default) {
+                val activeItems = dataSnap.items.filter { it.status.equals("active", ignoreCase = true) && !it.joined }
+                val endedItems = dataSnap.items.filter { it.status.equals("ended", ignoreCase = true) && !it.joined }
+                val historyCount = if (settingsSnap.historyLatestOnly) GiveawayInfo.latestPerCreator(endedItems).size else endedItems.size
+                val joinedCount = dataSnap.items.count { it.joined }
+                val liveQuizzes = dataSnap.quizzes.count { it.status.equals("active", ignoreCase = true) }
+
+                val counts = TabCounts(
+                    creator = activeItems.size,
+                    quizzes = liveQuizzes,
+                    joined = joinedCount,
+                    history = historyCount
+                )
+
+                val stats = buildStats(dataSnap, activeItems, joinedCount)
+                val filtered = filterAndSort(dataSnap, settingsSnap, tab, searchQuery, filterField, sortState)
+
+                val (title, subtitle) = when (tab) {
+                    MainTab.CREATOR -> "CREATOR GIVEAWAYS" to if (searchQuery.isNotBlank()) {
+                        "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
+                    } else {
+                        "Running and not joined yet · tap promo to copy, link to open"
+                    }
+                    MainTab.QUIZZES -> "QUIZZES" to if (searchQuery.isNotBlank()) {
+                        "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
+                    } else if (dataSnap.quizzes.isEmpty()) {
+                        "Tap Refresh or Sync to load community.skin.club quizzes"
+                    } else {
+                        "$liveQuizzes live of ${dataSnap.quizzes.size} · live quizzes first"
+                    }
+                    MainTab.JOINED -> "JOINED GIVEAWAYS" to if (searchQuery.isNotBlank()) {
+                        "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
+                    } else {
+                        "Saved by you · tap × to move an item back"
+                    }
+                    MainTab.HISTORY -> "GIVEAWAY HISTORY" to if (searchQuery.isNotBlank()) {
+                        "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
+                    } else if (settingsSnap.historyLatestOnly) {
+                        "Most recently ended first · each creator's latest giveaway"
+                    } else {
+                        "The ${settingsSnap.historyLimit} most recent ended giveaways"
+                    }
+                    MainTab.LOGS -> "ACTIVITY LOGS" to "Live scanner and sync diagnostics"
+                }
+                Triple(filtered, counts, Pair(stats, Pair(title, subtitle)))
+            }
+
+            val filtered = result.first
+            val counts = result.second
+            val stats = result.third.first
+            val (title, subtitle) = result.third.second
+
+            _uiState.update {
+                it.copy(
+                    items = filtered,
+                    counts = counts,
+                    stats = stats,
+                    lastCheckedText = "Last checked: ${DateUtils.formatLastChecked(dataSnap.lastScan)}",
+                    viewTitle = title,
+                    viewSubtitle = subtitle,
+                    settings = settingsSnap,
+                    syncMeta = syncMetaSnap,
+                    activeProfile = activeProf,
+                    profiles = allProfs,
+                    initialLoaded = initialLoadCompleted || it.initialLoaded
+                )
+            }
+        }
+    }
+
+    private fun buildStats(dataSnap: AppData, running: List<GiveawayItem>, joinedCount: Int): DashboardStats {
+        var tickets = 0L
+        for (i in running) {
+            val pair = ScannerParsing.tryTicketNumbers(i.ticket)
+            if (pair != null) tickets += pair.first
+        }
+        val activeSub = if (tickets > 0) "%,d tickets left to grab".format(Locale.US, tickets) else "Deep Search finds new ones"
+
+        val today = LocalDate.now()
+        val ending = running.filter {
+            val d = DateUtils.parseLocalDate(it.deadline)
+            d != null && DateUtils.daysBetween(today, d) <= 2L
+        }
+        val endingSub = if (ending.isEmpty()) {
+            "Nothing about to close"
+        } else {
+            ending.take(3).joinToString(", ") { it.creator } + if (ending.size > 3) ", ..." else ""
+        }
+
+        val joinedRunning = dataSnap.items.count { it.joined && it.status.equals("active", ignoreCase = true) }
+        val joinedSub = if (joinedCount == 0) "Tap + on a giveaway to save it" else "$joinedRunning still running"
+
+        var best: BigDecimal? = null
+        var atBest = 0
+        for (i in running) {
+            val amount = ScannerParsing.tryMinimumDepositValue(i.minimumDeposit) ?: continue
+            val cmp = best?.let { amount.compareTo(it) } ?: -1
+            if (cmp < 0) {
+                best = amount
+                atBest = 1
+            } else if (cmp == 0) {
+                atBest++
+            }
+        }
+        val cheapestVal = if (atBest == 0 || best == null) "–" else ScannerParsing.usdAmount(best.toPlainString())
+        val cheapestSub = when (atBest) {
+            0 -> "No deposit known yet"
+            1 -> "1 giveaway at this deposit"
+            else -> "$atBest giveaways at this deposit"
+        }
+
+        return DashboardStats(
+            activeCount = running.size,
+            activeSubtitle = activeSub,
+            endingCount = ending.size,
+            endingSubtitle = endingSub,
+            joinedCount = joinedCount,
+            joinedSubtitle = joinedSub,
+            cheapestValue = cheapestVal,
+            cheapestSubtitle = cheapestSub
+        )
+    }
+
+    private fun filterAndSort(
+        dataSnap: AppData,
+        settingsSnap: AppSettings,
+        tab: MainTab,
+        rawQuery: String,
+        field: FilterField,
+        sortState: SortState
+    ): List<GiveawayItem> {
+        var list = when (tab) {
+            MainTab.QUIZZES -> dataSnap.quizzes
+            MainTab.JOINED -> dataSnap.items.filter { it.joined }
+            MainTab.HISTORY -> {
+                val ended = dataSnap.items.filter { !it.joined && it.status.equals("ended", ignoreCase = true) }
+                if (settingsSnap.historyLatestOnly) GiveawayInfo.latestPerCreator(ended) else ended
+            }
+            MainTab.CREATOR -> dataSnap.items.filter { !it.joined && it.status.equals("active", ignoreCase = true) }
+            MainTab.LOGS -> emptyList()
+        }
+
+        val q = rawQuery.trim()
+        if (q.isNotEmpty()) {
+            list = list.filter { item ->
+                when (field) {
+                    FilterField.CREATOR_NAME -> item.creator.contains(q, ignoreCase = true)
+                    FilterField.URL -> item.url.contains(q, ignoreCase = true)
+                    FilterField.PRIZE_POOL -> item.prizePool.contains(q, ignoreCase = true)
+                    FilterField.TICKET -> item.ticket.contains(q, ignoreCase = true)
+                    FilterField.PROMOCODE -> item.promoCode.contains(q, ignoreCase = true)
+                    FilterField.MINIMUM_DEPOSIT -> item.minimumDeposit.contains(q, ignoreCase = true)
+                    FilterField.DEADLINE -> item.deadline.contains(q, ignoreCase = true)
+                    FilterField.ALL_FIELDS ->
+                        item.creator.contains(q, ignoreCase = true) ||
+                            item.url.contains(q, ignoreCase = true) ||
+                            item.ticket.contains(q, ignoreCase = true) ||
+                            item.promoCode.contains(q, ignoreCase = true) ||
+                            item.minimumDeposit.contains(q, ignoreCase = true) ||
+                            item.prizePool.contains(q, ignoreCase = true) ||
+                            item.deadline.contains(q, ignoreCase = true)
+                }
+            }
+        }
+
+        return list.sortedWith { a, b -> compareItems(a, b, tab, sortState) }
+    }
+
+    private fun compareItems(a: GiveawayItem, b: GiveawayItem, tab: MainTab, sort: SortState): Int {
+        val isQuizzes = tab == MainTab.QUIZZES
+        val isHistory = tab == MainTab.HISTORY
+        val isJoined = tab == MainTab.JOINED
+
+        if (isQuizzes && sort.column == SortColumn.DEADLINE) {
+            val order = ScannerQuizzes.quizTimelineOrder(a, b)
+            return if (sort.ascending) order else -order
+        }
+
+        var cmp = 0
+        when {
+            isQuizzes && sort.column == SortColumn.TICKET -> {
+                val ap = a.ticket.toLongOrNull()
+                val bp = b.ticket.toLongOrNull()
+                if ((ap != null) != (bp != null)) return if (ap != null) -1 else 1
+                if (ap != null && bp != null) cmp = ap.compareTo(bp)
+            }
+            isQuizzes && sort.column == SortColumn.PRIZE_POOL -> {
+                cmp = a.prizePool.compareTo(b.prizePool, ignoreCase = true)
+            }
+            sort.column == SortColumn.TICKET -> {
+                val at = ScannerParsing.tryTicketNumbers(a.ticket)
+                val bt = ScannerParsing.tryTicketNumbers(b.ticket)
+                if ((at != null) != (bt != null)) return if (at != null) -1 else 1
+                if (at != null && bt != null) {
+                    cmp = at.first.compareTo(bt.first)
+                    if (cmp == 0) cmp = at.second.compareTo(bt.second)
+                }
+            }
+            sort.column == SortColumn.DEADLINE && isHistory -> {
+                cmp = GiveawayInfo.recency(a).compareTo(GiveawayInfo.recency(b))
+                if (cmp == 0) cmp = GiveawayInfo.giveawayDate(a.url).compareTo(GiveawayInfo.giveawayDate(b.url))
+            }
+            sort.column == SortColumn.DEADLINE -> {
+                val ah = ScannerParsing.tryDeadlineDate(a, isHistory || (isJoined && a.status.equals("ended", ignoreCase = true)))
+                val bh = ScannerParsing.tryDeadlineDate(b, isHistory || (isJoined && b.status.equals("ended", ignoreCase = true)))
+                if ((ah != null) != (bh != null)) return if (ah != null) -1 else 1
+                if (ah != null && bh != null) cmp = ah.compareTo(bh)
+            }
+            sort.column == SortColumn.PRIZE_POOL -> {
+                val av = ScannerParsing.tryUsdValue(a.prizePool)
+                val bv = ScannerParsing.tryUsdValue(b.prizePool)
+                if ((av != null) != (bv != null)) return if (av != null) -1 else 1
+                if (av != null && bv != null) cmp = av.compareTo(bv)
+            }
+            sort.column == SortColumn.PROMOCODE -> {
+                cmp = a.promoCode.compareTo(b.promoCode, ignoreCase = true)
+            }
+            sort.column == SortColumn.MINIMUM_DEPOSIT -> {
+                val av = ScannerParsing.tryMinimumDepositValue(a.minimumDeposit)
+                val bv = ScannerParsing.tryMinimumDepositValue(b.minimumDeposit)
+                if ((av != null) != (bv != null)) return if (av != null) -1 else 1
+                if (av != null && bv != null) cmp = av.compareTo(bv)
+            }
+            sort.column == SortColumn.LINK -> {
+                cmp = a.url.compareTo(b.url, ignoreCase = true)
+            }
+            else -> {
+                cmp = a.creator.compareTo(b.creator, ignoreCase = true)
+            }
+        }
+
+        if (cmp == 0) cmp = a.creator.compareTo(b.creator, ignoreCase = true)
+        cmp = if (sort.ascending) cmp else -cmp
+        if (cmp == 0) cmp = GiveawayInfo.giveawayDate(b.url).compareTo(GiveawayInfo.giveawayDate(a.url))
+        return cmp
+    }
+
+    override fun onCleared() {
+        renderJob?.cancel()
+        wirelessServer.stop()
+        wirelessWaitJob?.cancel()
+        autoLoopJob?.cancel()
+        progressJob?.cancel()
+        super.onCleared()
+    }
+}

@@ -429,8 +429,15 @@ static class RegressionTests
             Check(grid.Rows.Count == 2, "Active tab returns to unjoined active giveaways");
             form.Size = form.MinimumSize;
             Application.DoEvents();
+            Button settings = (Button)Field(form, "settingsButton");
+            Button sync = (Button)Field(form, "syncButton");
             Button add = (Button)Field(form, "addButton");
-            Check(add.Left >= 0 && add.Right <= add.Parent.ClientSize.Width, "All header actions fit at minimum size");
+            Button refresh = (Button)Field(form, "refreshButton");
+            Button deep = (Button)Field(form, "deepButton");
+            Check(settings.Right < sync.Left && sync.Right < add.Left && add.Right < refresh.Left && refresh.Right < deep.Left &&
+                  deep.Right <= deep.Parent.ClientSize.Width && sync.Text == "Sync",
+                  "All header actions fit at minimum size in order: Settings | Sync | Add links | Refresh | Deep Search");
+            Check(Convert.ToString(((UiPicker)Field(form, "filterFieldBox")).SelectedItem) == "All fields", "Default search filter is All fields");
             Check(grid.GetCellDisplayRectangle(joinCol, 0, false).Right <= grid.ClientSize.Width && grid.GetCellDisplayRectangle(joinCol, 0, false).Width > 0,
                 "Row actions fit without horizontal scrolling at minimum size");
             // The longest real creator name and entry code fit in full (no "...") at the minimum size.
@@ -460,6 +467,16 @@ static class RegressionTests
             { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "logs-window.png")); }
             ((Button)Field(form, "activeButton")).PerformClick();
             Check(grid.Visible && grid.Rows.Count == 2, "Leaving Logs restores giveaway navigation");
+            ((Button)Field(form, "syncButton")).PerformClick();
+            Application.DoEvents();
+            QrSyncTabView syncView = (QrSyncTabView)Field(form, "syncPanel");
+            Check(syncView.Visible && !grid.Visible && ((Label)Field(form, "viewTitle")).Text == "SYNC", "Sync view opens inside the main window");
+            PictureBox qrPic = (PictureBox)Field(syncView, "qrPicture");
+            Check(qrPic.Image != null && qrPic.Width >= 170 && qrPic.Bottom <= syncView.Height, "Sync QR code renders cleanly without overflow");
+            using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
+            { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "sync-window.png")); }
+            ((Button)Field(form, "activeButton")).PerformClick();
+            Check(grid.Visible && !syncView.Visible && grid.Rows.Count == 2, "Leaving Sync restores giveaway table");
 
             // The Quizzes tab lists quizzes with their own columns; Creator (formerly Active) restores the giveaway columns.
             Check(((Button)Field(form, "activeButton")).Text == "Creator", "The first tab is called Creator");

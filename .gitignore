@@ -31,3 +31,10 @@ Desktop.ini
 
 # Logs
 *.log
+
+# Android / Mobile build caches
+mobile/.gradle/
+mobile/.kotlin/
+mobile/build/
+mobile/app/build/
+mobile/local.properties

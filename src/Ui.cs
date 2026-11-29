@@ -93,6 +93,32 @@ namespace SkinClubGiveawayDesktop
             g.Restore(state);
         }
 
+        // Walks up the visual tree to find the first solid (non-transparent) background colour so flat
+        // controls inside Color.Transparent layout tables never paint ARGB(0,0,0,0) onto Format32bppRgb caches.
+        public static Color ResolveOpaqueBackColor(Control control)
+        {
+            Control current = control != null ? control.Parent : null;
+            while (current != null)
+            {
+                if (current.BackColor.A == 255) return current.BackColor;
+                current = current.Parent;
+            }
+            return Bg;
+        }
+
+        // Paints either a solid opaque panel background or the main window's decorative backdrop art.
+        public static void PaintControlBackground(Control control, Graphics g, Rectangle area, bool flatBackground)
+        {
+            if (flatBackground)
+            {
+                using (SolidBrush bg = new SolidBrush(ResolveOpaqueBackColor(control))) g.FillRectangle(bg, area);
+            }
+            else
+            {
+                PaintBackdrop(control, g, area);
+            }
+        }
+
         // Where the control's top-left corner sits in its window's client area, and that window.
         public static Point OriginInForm(Control control, out IBackdropHost host)
         {
@@ -288,6 +314,10 @@ namespace SkinClubGiveawayDesktop
         private bool pressed;
         public UiButtonKind Kind { get; private set; }
         public Color AccentColor { get; set; }
+        // When true the button fills its background with the parent's solid BackColor instead of
+        // sampling the main window's decorative backdrop art.  Use for buttons that sit on flat
+        // dark panels (e.g. the Sync view) so they don't show mismatched glow bleed-through.
+        public bool FlatBackground { get; set; }
 
         public UiButton(UiButtonKind kind)
         {
@@ -343,7 +373,8 @@ namespace SkinClubGiveawayDesktop
 
         protected override void OnPaint(PaintEventArgs e)
         {
-            string state = Kind + "|" + Label + "|" + badge + "|" + selected + hover + pressed + Enabled + (Focused && ShowFocusCues) + "|" + AccentColor.ToArgb();
+            int flatArgb = FlatBackground ? Ui.ResolveOpaqueBackColor(this).ToArgb() : 0;
+            string state = Kind + "|" + Label + "|" + badge + "|" + selected + hover + pressed + Enabled + (Focused && ShowFocusCues) + "|" + AccentColor.ToArgb() + "|" + FlatBackground + "|" + flatArgb;
             cache.Paint(this, e.Graphics, state, Render);
         }
 
@@ -357,7 +388,7 @@ namespace SkinClubGiveawayDesktop
 
         private void Render(Graphics g)
         {
-            Ui.PaintBackdrop(this, g, ClientRectangle);
+            Ui.PaintControlBackground(this, g, ClientRectangle, FlatBackground);
             g.SmoothingMode = SmoothingMode.AntiAlias;
 
             Color top, bottom, border, fore = Ui.Text;
@@ -640,6 +671,7 @@ namespace SkinClubGiveawayDesktop
         private int selectedIndex = -1;
         private readonly List<object> items = new List<object>();
         private ContextMenuStrip menu;
+        public bool FlatBackground { get; set; }
         public event EventHandler SelectedIndexChanged;
 
         public UiPicker()
@@ -702,7 +734,8 @@ namespace SkinClubGiveawayDesktop
         protected override void OnPaint(PaintEventArgs e)
         {
             object current = SelectedItem;
-            cache.Paint(this, e.Graphics, hover + "|" + (current == null ? "" : current.ToString()), Render);
+            int flatArgb = FlatBackground ? Ui.ResolveOpaqueBackColor(this).ToArgb() : 0;
+            cache.Paint(this, e.Graphics, hover + "|" + (current == null ? "" : current.ToString()) + "|" + FlatBackground + "|" + flatArgb, Render);
         }
 
         protected override void OnLocationChanged(EventArgs e) { base.OnLocationChanged(e); Invalidate(); }
@@ -715,7 +748,7 @@ namespace SkinClubGiveawayDesktop
 
         private void Render(Graphics g)
         {
-            Ui.PaintBackdrop(this, g, ClientRectangle);
+            Ui.PaintControlBackground(this, g, ClientRectangle, FlatBackground);
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Color top = Ui.Surface3, bottom = Ui.Surface;
             Color border = hover ? Ui.Mix(Ui.LineStrong, Ui.Pink, 0.75) : Ui.LineStrong;

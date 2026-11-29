@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path $PSScriptRoot -Parent
-$version = '2.3.1'
+$version = '2.4.1'
 $tag = 'v' + $version
 $output = Join-Path $repo ('dist/' + $tag)
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('SkinClub-release-' + [Guid]::NewGuid().ToString('N'))
@@ -10,80 +10,65 @@ $portable = Join-Path $stage 'portable'
 New-Item -ItemType Directory -Force $output, $source, $portable | Out-Null
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 
+$gitCmd = Get-Command git -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source -First 1
+if (-not $gitCmd) {
+    $gitCmd = Get-ChildItem "$env:LOCALAPPDATA\GitHubDesktop\app-*\resources\app\git\cmd\git.exe" -ErrorAction SilentlyContinue |
+        Select-Object -ExpandProperty FullName -Last 1
+}
+if (-not $gitCmd) { throw 'Cannot find git executable' }
+
 try {
-    # Take the actual working-tree files, including this release's uncommitted edits.
-    # Do not include ignored executables, user data, logs, or the Git database.
-    $files = @(& git -C $repo ls-files --cached --others --exclude-standard)
+    $files = @(& $gitCmd -C $repo ls-files --cached --others --exclude-standard)
     if ($LASTEXITCODE -ne 0) { throw 'Cannot enumerate source files' }
     foreach ($relative in $files) {
-        if ($relative -match '(^|/)(dist|\.git)/|\.(exe|dll|pdb|log|zip)$|(^|/)data\.json') { continue }
+        if ($relative -match '(^|/)(dist|\.git|mobile/(\.gradle|\.kotlin|build|app/build))/|\.(exe|apk|dll|pdb|log|zip)$|(^|/)data\.json|(^|/)mobile/local\.properties$') { continue }
+        $fullSrc = Join-Path $repo $relative
+        if (!(Test-Path -LiteralPath $fullSrc -PathType Leaf)) { continue }
         $destination = Join-Path $source $relative
         New-Item -ItemType Directory -Force (Split-Path $destination -Parent) | Out-Null
-        Copy-Item -LiteralPath (Join-Path $repo $relative) -Destination $destination -Force
+        Copy-Item -LiteralPath $fullSrc -Destination $destination -Force
     }
     $exe = Join-Path $portable 'SkinClubGWFinder.exe'
-    # Build from the staged copy so the release is exactly what the source ZIP contains.
     & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $source 'scripts/build.ps1') -Output $exe
     if ($LASTEXITCODE -ne 0) { throw 'Release compilation failed' }
     $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
     if ($metadata.FileVersion -ne "$version.0" -or $metadata.ProductVersion -ne $version) { throw 'Executable version mismatch' }
-    # Keep run.bat's executable identical to the release download.
     Copy-Item -LiteralPath $exe -Destination (Join-Path $repo 'SkinClubGWFinder.exe') -Force
     foreach ($name in @('README.md', 'CHANGELOG.md', 'VERSION.txt', 'SkinClubGWFinder.ico', 'run.bat')) {
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $portable
     }
-    # The 3D icons (Microsoft Fluent Emoji, MIT) are embedded in the exe; their license ships with it.
     Copy-Item -LiteralPath (Join-Path $source 'assets/icons/LICENSE-fluentui-emoji.txt') -Destination (Join-Path $portable 'THIRD-PARTY-NOTICES.txt')
     Copy-Item -LiteralPath (Join-Path $source "releases/$tag.md") -Destination (Join-Path $output 'RELEASE_NOTES.md') -Force
     Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'SkinClubGWFinder.exe') -Force
-    $assets = @('SkinClubGWFinder.exe', "SkinClub-GW-Finder-$tag-Windows.zip", "SkinClub-GW-Finder-$tag-Source.zip")
-    foreach ($pair in @(@($portable, $assets[1]), @($source, $assets[2]))) {
+
+    $assets = [System.Collections.Generic.List[string]]@('SkinClubGWFinder.exe', "SkinClub-GW-Finder-$tag-Windows.zip", "SkinClub-GW-Finder-$tag-Source.zip")
+    $mobileApk = Join-Path $repo 'SkinClubGWFinder-Mobile.apk'
+    if (Test-Path -LiteralPath $mobileApk) {
+        Copy-Item -LiteralPath $mobileApk -Destination (Join-Path $output 'SkinClubGWFinder-Mobile.apk') -Force
+        $assets.Insert(1, 'SkinClubGWFinder-Mobile.apk')
+    }
+
+    foreach ($pair in @(@($portable, "SkinClub-GW-Finder-$tag-Windows.zip"), @($source, "SkinClub-GW-Finder-$tag-Source.zip"))) {
         $archivePath = Join-Path $output $pair[1]
         if (Test-Path -LiteralPath $archivePath) { Remove-Item -LiteralPath $archivePath }
         [IO.Compression.ZipFile]::CreateFromDirectory($pair[0], $archivePath)
     }
+
     $sums = foreach ($asset in $assets) {
         $hash = (Get-FileHash -LiteralPath (Join-Path $output $asset) -Algorithm SHA256).Hash.ToLowerInvariant()
         "$hash  $asset"
     }
     $sums | Set-Content -LiteralPath (Join-Path $output 'SHA256SUMS.txt') -Encoding ascii
-    @'
-# Upload v2.3.1 to GitHub
 
-Nothing has been published, pushed, or tagged by the packaging script.
-
-1. Commit and push the release changes to your repository first. Include the src/ folder,
-   scripts/build.ps1, VERSION.txt, README.md, CHANGELOG.md,
-   releases/v2.3.1.md, scripts/package-release.ps1, .gitignore, and any other pending
-   source/build/test changes. Do not commit dist/.
-   If you use the source ZIP to update the repository, extract its CONTENTS into the
-   repository root; do not upload the ZIP itself as a substitute for updating source.
-2. Open https://github.com/Smokianlord/SkinClub-GW-Finder/releases/new
-3. Create tag: v2.3.1. Target the commit containing the release changes from step 1.
-4. Release title: SkinClub GW Finder v2.3.1
-5. Paste the contents of RELEASE_NOTES.md into the description.
-6. Attach these four files from this folder:
-   - SkinClub-GW-Finder-v2.3.1-Windows.zip (recommended download)
-   - SkinClubGWFinder.exe (standalone executable)
-   - SkinClub-GW-Finder-v2.3.1-Source.zip (complete source snapshot)
-   - SHA256SUMS.txt
-7. Set as the latest release, leave pre-release unchecked, and publish when ready.
-
-RELEASE_NOTES.md and this checklist are preparation files, not required assets.
-The outer release-kit ZIP is for your convenience; upload the four assets inside,
-not the outer ZIP. GitHub also generates source downloads from the selected tag.
-This is why committing and pushing the matching source before creating the tag matters.
-'@ | Set-Content -LiteralPath (Join-Path $output 'UPLOAD_TO_GITHUB.md') -Encoding utf8
-
-    # Check archive contents, including dot-directories excluded by some ZIP tools.
-    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $output $assets[2]))
+    $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $output "SkinClub-GW-Finder-$tag-Source.zip"))
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-        foreach ($required in @('src/Program.cs', 'src/BrowserRuntime.cs', 'scripts/build.ps1', 'BUILD_EXE.bat', '.github/workflows/build.yml', 'tests/run.ps1', 'scripts/package-release.ps1', 'releases/v2.3.1.md', 'assets/icons/LICENSE-fluentui-emoji.txt', 'assets/icons/wrapped_gift.png')) {
+        foreach ($required in @('src/Program.cs', 'src/QrSyncTabView.cs', 'src/WirelessSyncService.cs', 'scripts/build.ps1', 'BUILD_EXE.bat', '.github/workflows/build.yml', 'tests/run.ps1', "releases/$tag.md", 'mobile/app/build.gradle.kts')) {
             if ($entries -notcontains $required) { throw "Missing source archive entry: $required" }
         }
-        if (@($entries | Where-Object { $_ -match '(^|/)data\.json|\.exe$|(^|/)\.git/' }).Count -gt 0) { throw 'Unexpected private or binary source entry' }
+        if (@($entries | Where-Object { $_ -match '(^|/)data\.json|\.(exe|apk)$|(^|/)\.git/' }).Count -gt 0) { throw 'Unexpected private or binary source entry' }
     } finally { $archive.Dispose() }
+
     $kit = Join-Path $repo "dist/SkinClub-GW-Finder-$tag-release-kit.zip"
     if (Test-Path -LiteralPath $kit) { Remove-Item -LiteralPath $kit }
     [IO.Compression.ZipFile]::CreateFromDirectory($output, $kit)
@@ -96,4 +81,3 @@ This is why committing and pushing the matching source before creating the tag m
     if (!$resolvedStage.StartsWith($allowedPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw 'Unexpected staging path; cleanup refused' }
     if (Test-Path -LiteralPath $resolvedStage) { Remove-Item -LiteralPath $resolvedStage -Recurse -Force }
 }
-

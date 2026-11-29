@@ -32,5 +32,6 @@ jobs:
           name: SkinClub-GW-Finder-Windows
           path: |
             SkinClubGWFinder.exe
+            SkinClubGWFinder-Mobile.apk
             SkinClubGWFinder.ico
             README.md
