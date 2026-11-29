@@ -1,0 +1,65 @@
+name: Publish GitHub Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to publish (e.g. v2.4.1)'
+        required: true
+        default: 'v2.4.1'
+
+permissions:
+  contents: write
+
+jobs:
+  publish:
+    runs-on: windows-latest
+    steps:
+      - name: Determine tag
+        id: meta
+        shell: pwsh
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          "tag=$tag" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.meta.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Package release assets
+        shell: pwsh
+        run: ./scripts/package-release.ps1
+
+      - name: Create or update GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "${{ steps.meta.outputs.tag }}"
+          $dir = "dist/$tag"
+          $notesFile = "releases/$tag.md"
+          if (!(Test-Path $notesFile)) { $notesFile = "$dir/RELEASE_NOTES.md" }
+          $assets = @(
+            "$dir/SkinClubGWFinder.exe",
+            "$dir/SkinClubGWFinder-Mobile.apk",
+            "$dir/SkinClub-GW-Finder-$tag-Windows.zip",
+            "$dir/SkinClub-GW-Finder-$tag-Source.zip",
+            "$dir/SHA256SUMS.txt"
+          ) | Where-Object { Test-Path $_ }
+          $exists = $false
+          & gh release view $tag 2>$null | Out-Null
+          if ($LASTEXITCODE -eq 0) { $exists = $true }
+          if ($exists) {
+            & gh release upload $tag @assets --clobber
+            if ($LASTEXITCODE -ne 0) { throw "Failed uploading assets" }
+            & gh release edit $tag --title "SkinClub GW Finder $tag" --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "Failed updating release" }
+          } else {
+            & gh release create $tag @assets --title "SkinClub GW Finder $tag" --notes-file $notesFile --latest
+            if ($LASTEXITCODE -ne 0) { throw "Failed creating release" }
+          }
