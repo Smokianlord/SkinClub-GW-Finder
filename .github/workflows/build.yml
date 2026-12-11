@@ -18,6 +18,16 @@ jobs:
         shell: pwsh
         run: ./scripts/build.ps1 -Output "$PWD/SkinClubGWFinder.exe"
 
+      # The runner's default 1024x768 screen is smaller than the app's minimum window (1290x720), so
+      # Windows shrinks the test window. Ask for a full-HD screen; the tests skip their minimum-size
+      # layout checks (with a note) if the screen still can't fit the window.
+      - name: Use a full-HD screen
+        shell: pwsh
+        run: |
+          try { Set-DisplayResolution -Width 1920 -Height 1080 -Force -ErrorAction Stop } catch { Write-Host "::notice::Could not change the screen size: $($_.Exception.Message)" }
+          Add-Type -AssemblyName System.Windows.Forms
+          Write-Host "Screen: $([System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Size)"
+
       - name: UI and persistence tests
         shell: pwsh
         run: ./tests/run.ps1

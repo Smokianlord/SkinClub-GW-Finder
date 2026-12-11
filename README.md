@@ -98,7 +98,7 @@ Saved desktop data is preserved across upgrades in `%LOCALAPPDATA%\SkinClub GW F
 - **Build & Launch:** Run `scripts/build-and-run.bat`
 - **Build Only:** `scripts/build.ps1`
 - **Tests:**
-  - `tests/run.ps1` — UI layout, navigation, Sync view, sorting, parsing, and atomic persistence regression suite (`147` checks)
+  - `tests/run.ps1` — UI layout, navigation, Sync view, sorting, parsing, and atomic persistence regression suite (`149` checks)
   - `tests/run-browser.ps1` — Headless Chromium/Edge process containment lifecycle suite
 - **Package Release Kit:** `scripts/package-release.ps1` (outputs Windows portable ZIP, standalone `.exe`, `.apk`, source ZIP, and `SHA256SUMS.txt` into `dist/`)
 

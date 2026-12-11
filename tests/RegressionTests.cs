@@ -58,6 +58,21 @@ static class RegressionTests
         checks++;
         Console.WriteLine("PASS " + message);
     }
+    // Layout checks only mean something when the screen can hold the app's minimum window;
+    // on a smaller screen (a 1024x768 build server) Windows shrinks the window, and lowers its MinimumSize with it,
+    // so the window is compared with the app's designed minimum (MainForm: 1290x720) and the check is skipped with a note.
+    static readonly Size DesignedMinimum = new Size(1290, 720);
+    static void CheckLayout(Form form, bool value, string message)
+    {
+        if (form.Width < DesignedMinimum.Width || form.Height < DesignedMinimum.Height)
+        {
+            Size screen = Screen.FromControl(form).Bounds.Size;
+            Console.WriteLine("SKIP " + message + " (window shrunk to " + form.Width + "x" + form.Height + " on a " + screen.Width + "x" + screen.Height +
+                " screen; it needs " + DesignedMinimum.Width + "x" + DesignedMinimum.Height + ")");
+            return;
+        }
+        Check(value, message);
+    }
     static object Field(object target, string name)
     { return target.GetType().GetField(name, BindingFlags.NonPublic | BindingFlags.Instance).GetValue(target); }
     static object Call(object target, string name, params object[] args)
@@ -464,28 +479,29 @@ static class RegressionTests
             Check(grid.Rows.Count == 2, "Active tab returns to unjoined active giveaways");
             form.Size = form.MinimumSize;
             Application.DoEvents();
+            CheckLayout(form, form.MinimumSize == DesignedMinimum && form.Size == DesignedMinimum, "The minimum window is 1290x720, the size the layout checks below are for");
             Button settings = (Button)Field(form, "settingsButton");
             Button sync = (Button)Field(form, "syncButton");
             Button add = (Button)Field(form, "addButton");
             Button refresh = (Button)Field(form, "refreshButton");
             Button deep = (Button)Field(form, "deepButton");
-            Check(settings.Right < sync.Left && sync.Right < add.Left && add.Right < refresh.Left && refresh.Right < deep.Left &&
+            CheckLayout(form, settings.Right < sync.Left && sync.Right < add.Left && add.Right < refresh.Left && refresh.Right < deep.Left &&
                   deep.Right <= deep.Parent.ClientSize.Width && sync.Text == "Sync",
                   "All header actions fit at minimum size in order: Settings | Sync | Add links | Refresh | Deep Search");
             Check(Convert.ToString(((UiPicker)Field(form, "filterFieldBox")).SelectedItem) == "All fields", "Default search filter is All fields");
-            Check(grid.GetCellDisplayRectangle(joinCol, 0, false).Right <= grid.ClientSize.Width && grid.GetCellDisplayRectangle(joinCol, 0, false).Width > 0,
+            CheckLayout(form, grid.GetCellDisplayRectangle(joinCol, 0, false).Right <= grid.ClientSize.Width && grid.GetCellDisplayRectangle(joinCol, 0, false).Width > 0,
                 "Row actions fit without horizontal scrolling at minimum size");
             // The longest real creator name and entry code fit in full (no "...") at the minimum size.
             int nameRoom = grid.Columns["Creator"].Width - 16 - 32 - 12 - 8;
             int codeRoom = grid.Columns["PromoCode"].Width - 16 - 52 - 22;
             using (Font nameFont = new Font("Segoe UI Semibold", 10F))
             using (Font codeFont = new Font("Consolas", 9F))
-                Check(TextRenderer.MeasureText("Paulinhoeletric", nameFont, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= nameRoom &&
+                CheckLayout(form, TextRenderer.MeasureText("Paulinhoeletric", nameFont, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= nameRoom &&
                       TextRenderer.MeasureText("LP-PAULINHOELETRIC-021026", codeFont, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= codeRoom,
                       "Long creator names and entry codes are shown in full at minimum size");
             int linkRoom = grid.Columns["Link"].Width - 32 - 30;
             using (Font linkFont = new Font("Segoe UI", 8F))
-                Check(TextRenderer.MeasureText("drewunboxing.club/011126", linkFont, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= linkRoom,
+                CheckLayout(form, TextRenderer.MeasureText("drewunboxing.club/011126", linkFont, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= linkRoom,
                     "Long giveaway links are shown in full at minimum size");
             using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
             { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "minimum-window.png")); }
@@ -498,7 +514,7 @@ static class RegressionTests
             Application.DoEvents();
             int prizeRoom = grid.Columns["PrizePool"].Width - 16 * 2 - 28 - 30;
             using (Font prizeBold = Ui.DisplayFont(10F))
-                Check(grid.Rows.Count >= 1 && TextRenderer.MeasureText(longSkin, prizeBold, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= prizeRoom &&
+                CheckLayout(form, grid.Rows.Count >= 1 && TextRenderer.MeasureText(longSkin, prizeBold, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= prizeRoom &&
                       grid.GetCellDisplayRectangle(grid.Columns["PrizePool"].Index, 0, false).Right <= grid.ClientSize.Width,
                     "Won tab sizes the prize column to the longest skin name, shown in full at minimum size");
             using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
@@ -523,7 +539,7 @@ static class RegressionTests
             QrSyncTabView syncView = (QrSyncTabView)Field(form, "syncPanel");
             Check(syncView.Visible && !grid.Visible && ((Label)Field(form, "viewTitle")).Text == "SYNC", "Sync view opens inside the main window");
             PictureBox qrPic = (PictureBox)Field(syncView, "qrPicture");
-            Check(qrPic.Image != null && qrPic.Width >= 170 && qrPic.Bottom <= syncView.Height, "Sync QR code renders cleanly without overflow");
+            CheckLayout(form, qrPic.Image != null && qrPic.Width >= 170 && qrPic.Bottom <= syncView.Height, "Sync QR code renders cleanly without overflow");
             using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
             { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "sync-window.png")); }
             ((Button)Field(form, "activeButton")).PerformClick();
