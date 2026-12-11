@@ -72,7 +72,8 @@ data class TabCounts(
     val creator: Int = 0,
     val quizzes: Int = 0,
     val joined: Int = 0,
-    val history: Int = 0
+    val history: Int = 0,
+    val won: Int = 0
 )
 
 enum class StatusTone { NORMAL, SUCCESS, WARNING, ERROR }
@@ -91,6 +92,8 @@ data class MainUiState(
     val statusText: String = "Ready",
     val statusTone: StatusTone = StatusTone.NORMAL,
     val lastCheckedText: String = "Last checked: never",
+    // Creator sites still to be searched once for their old giveaways (History tab button).
+    val oldGiveawaySites: Int = 0,
     val viewTitle: String = "CREATOR GIVEAWAYS",
     val viewSubtitle: String = "Running and not joined yet",
     val scanProgress: ScanProgress = ScanProgress(),
@@ -120,6 +123,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MainTab.CREATOR to SortState(SortColumn.CREATOR, true),
         MainTab.JOINED to SortState(SortColumn.CREATOR, true),
         MainTab.HISTORY to SortState(SortColumn.DEADLINE, false),
+        MainTab.WON to SortState(SortColumn.DEADLINE, false),
         MainTab.QUIZZES to SortState(SortColumn.DEADLINE, true)
     )
 
@@ -194,7 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val active = currentActiveProfile()
             ActivityLog.write(
                 "APP",
-                "Ready (Mobile v2.4.1). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
+                "Ready (Mobile v2.5.0). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
             )
             _uiState.update { it.copy(statusText = "Ready") }
             refreshWirelessServerState()
@@ -231,7 +235,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val next = if (cur.column == col) {
             cur.copy(ascending = !cur.ascending)
         } else {
-            val defaultAsc = !((tab == MainTab.HISTORY && col == SortColumn.DEADLINE) ||
+            val defaultAsc = !(((tab == MainTab.HISTORY || tab == MainTab.WON) && col == SortColumn.DEADLINE) ||
                 (tab == MainTab.QUIZZES && col == SortColumn.TICKET))
             SortState(col, defaultAsc)
         }
@@ -333,6 +337,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (_uiState.value.scanning) return
         viewModelScope.launch {
             val before = activeKeys()
+            val wonBefore = wonKeys()
             val firstScan = appData.lastScan.isNullOrBlank()
             setScanning(true, if (manual) "Checking tickets and deadlines..." else "Refreshing live status...")
             try {
@@ -345,6 +350,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 appData = dataStore.save(appData, settings)
                 render()
                 if (!manual && !firstScan) notifyChanges(before)
+                notifyWins(wonBefore)
                 if (manual) showToast("REFRESH COMPLETE")
             } catch (e: Exception) {
                 ActivityLog.write("ERROR", "Refresh failed: ${e.message}")
@@ -363,10 +369,45 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // History tab: search each creator site not done yet for its old giveaways (back to December
+    // 2024), once. Sites whose pages could not all be read stay on the list for the next press.
+    fun findOldGiveaways() {
+        if (_uiState.value.scanning) return
+        val sites = _uiState.value.oldGiveawaySites
+        if (sites == 0) return
+        viewModelScope.launch {
+            val wonBefore = wonKeys()
+            setScanning(true, "Finding old giveaways on $sites site${if (sites == 1) "" else "s"}...")
+            var doneText = "Ready"
+            var doneTone = StatusTone.NORMAL
+            try {
+                val snapshot = appData.copy()
+                val scanned = withContext(Dispatchers.IO) { ScannerEngine.findOldGiveaways(snapshot, settings) }
+                appData = ScannerEngine.applyScanResults(appData, scanned)
+                appData = dataStore.save(appData, settings)
+                render()
+                notifyWins(wonBefore)
+                val left = ScannerEngine.pendingArchiveSites(appData).size
+                val found = ScannerEngine.lastOldGiveawaysFound
+                doneText = "Old giveaways: $found found" + if (left > 0) " · $left site${if (left == 1) "" else "s"} not fully read, press again later" else " · all sites done"
+                doneTone = if (left > 0) StatusTone.WARNING else StatusTone.SUCCESS
+                showToast("OLD GIVEAWAYS SEARCH DONE")
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Finding old giveaways failed: ${e.message}")
+                doneText = "Finding old giveaways failed"
+                doneTone = StatusTone.ERROR
+                _uiState.update { it.copy(infoDialogTitle = "Finding old giveaways failed", infoDialogMessage = e.message ?: "Check internet connection and try again") }
+            } finally {
+                setScanning(false, doneText, doneTone)
+            }
+        }
+    }
+
     fun deepSearch(manual: Boolean = true) {
         if (_uiState.value.scanning) return
         viewModelScope.launch {
             val before = activeKeys()
+            val wonBefore = wonKeys()
             val firstScan = appData.lastScan.isNullOrBlank()
             setScanning(
                 true,
@@ -385,6 +426,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 appData = dataStore.save(appData, settings)
                 render()
                 if (!manual && !firstScan) notifyChanges(before)
+                notifyWins(wonBefore)
 
                 val ac = appData.items.count { it.status.equals("active", ignoreCase = true) && !it.joined }
                 val unreachable = ScannerEngine.lastUnreachable
@@ -792,13 +834,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 )
             }
             try {
+                // The PC refuses a sync over Wi-Fi without the token from its QR code (only a USB cable is
+                // trusted without one), so send the token saved when this phone last scanned that QR code.
                 val res = SyncClient.syncWithEndpoint(
                     baseUrl = targetUrl,
                     deviceId = syncMeta.deviceId,
                     localData = appData,
                     joinedEdits = syncMeta.joinedEdits,
                     userId = active.userId,
-                    userName = active.displayName
+                    userName = active.displayName,
+                    token = QrHelper.parseQrPayload(syncMeta.lastPairedQrJson)?.token.orEmpty()
                 )
                 val pcLimit = res.pcHistoryLimit
                 if (pcLimit != null && pcLimit > settings.historyLimit) {
@@ -934,6 +979,20 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .map { it.url }
             .toHashSet()
 
+    private fun wonKeys(): Set<String> =
+        appData.items.filter { !it.wonPrize.isNullOrEmpty() && it.url.isNotBlank() }.map { it.url }.toHashSet()
+
+    // A new win is always announced, whoever started the check.
+    private fun notifyWins(before: Set<String>) {
+        if (!settings.notifications) return
+        val wins = appData.items.filter { !it.wonPrize.isNullOrEmpty() && it.url.isNotBlank() && !before.contains(it.url) }
+        if (wins.isEmpty()) return
+        val title = if (wins.size == 1) "You won a prize!" else "You won ${wins.size} prizes!"
+        val body = if (wins.size == 1) "${wins[0].wonPrize} · ${wins[0].creator}"
+                   else wins.take(3).joinToString(", ") { it.creator } + if (wins.size > 3) " and more" else ""
+        NotificationHelper.showAlert(getApplication<Application>(), 1003, title, body)
+    }
+
     private fun notifyChanges(before: Set<String>) {
         if (!settings.notifications) return
         val ctx = getApplication<Application>()
@@ -996,7 +1055,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     creator = activeItems.size,
                     quizzes = liveQuizzes,
                     joined = joinedCount,
-                    history = historyCount
+                    history = historyCount,
+                    won = dataSnap.items.count { !it.wonPrize.isNullOrEmpty() }
                 )
 
                 val stats = buildStats(dataSnap, activeItems, joinedCount)
@@ -1023,9 +1083,17 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     MainTab.HISTORY -> "GIVEAWAY HISTORY" to if (searchQuery.isNotBlank()) {
                         "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
                     } else if (settingsSnap.historyLatestOnly) {
-                        "Most recently ended first · each creator's latest giveaway"
+                        "Newest first · latest per creator"
                     } else {
-                        "The ${settingsSnap.historyLimit} most recent ended giveaways"
+                        "Every ended giveaway · newest first"
+                    }
+                    MainTab.WON -> "WON" to if (searchQuery.isNotBlank()) {
+                        "${filtered.size} match${if (filtered.size == 1) "" else "es"}"
+                    } else if (settingsSnap.steamIdentity.isBlank() && filtered.isEmpty()) {
+                        // Wins synced from the PC still show; only ask for the profile when there is nothing yet.
+                        "Add your Steam profile link or name in Settings"
+                    } else {
+                        "Prizes found for your Steam profile · from winners lists"
                     }
                     MainTab.LOGS -> "ACTIVITY LOGS" to "Live scanner and sync diagnostics"
                 }
@@ -1043,6 +1111,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     counts = counts,
                     stats = stats,
                     lastCheckedText = "Last checked: ${DateUtils.formatLastChecked(dataSnap.lastScan)}",
+                    oldGiveawaySites = ScannerEngine.pendingArchiveSites(dataSnap).size,
                     viewTitle = title,
                     viewSubtitle = subtitle,
                     settings = settingsSnap,
@@ -1124,6 +1193,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (settingsSnap.historyLatestOnly) GiveawayInfo.latestPerCreator(ended) else ended
             }
             MainTab.CREATOR -> dataSnap.items.filter { !it.joined && it.status.equals("active", ignoreCase = true) }
+            MainTab.WON -> dataSnap.items.filter { !it.wonPrize.isNullOrEmpty() }
             MainTab.LOGS -> emptyList()
         }
 
@@ -1155,7 +1225,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private fun compareItems(a: GiveawayItem, b: GiveawayItem, tab: MainTab, sort: SortState): Int {
         val isQuizzes = tab == MainTab.QUIZZES
-        val isHistory = tab == MainTab.HISTORY
+        val isHistory = tab == MainTab.HISTORY || tab == MainTab.WON
         val isJoined = tab == MainTab.JOINED
 
         if (isQuizzes && sort.column == SortColumn.DEADLINE) {

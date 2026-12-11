@@ -63,6 +63,40 @@ namespace SkinClubGiveawayDesktop
             return slugs.ToList();
         }
 
+        // The old-giveaway search (History tab, "Find old giveaways") goes back to this month: two
+        // years before the day it was set (11 December 2026). It is a fixed date, not a moving window.
+        internal static readonly DateTime ArchiveStart = new DateTime(2024, 12, 1);
+
+        // Creator giveaways are dated the 1st, 2nd or 3rd of a month (every page found on the known
+        // sites over the past years is). These are those dates from this month back to ArchiveStart,
+        // newest first.
+        internal static List<string> ArchiveSlugs()
+        {
+            List<string> slugs = new List<string>();
+            for (DateTime m = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1); m >= ArchiveStart; m = m.AddMonths(-1))
+                for (int day = 1; day <= 3; day++)
+                    slugs.Add(string.Format("{0:00}{1:00}{2:00}", day, m.Month, m.Year % 100));
+            return slugs;
+        }
+
+        // Archive probes for each .club site in sources not yet searched back to ArchiveStart. The sites
+        // are added to `started`; `skip` holds the sites already done in an earlier old-giveaway search.
+        internal static List<Candidate> ArchiveCandidates(IEnumerable<Candidate> sources, ICollection<string> skip, Dictionary<string, string> started)
+        {
+            List<Candidate> probes = new List<Candidate>();
+            List<string> slugs = ArchiveSlugs();
+            foreach (Candidate c in sources)
+            {
+                if (c == null || string.IsNullOrWhiteSpace(c.Url)) continue;
+                string host = GiveawayInfo.HostKey(c.Url);
+                if (!host.EndsWith(".club", StringComparison.OrdinalIgnoreCase) || skip.Contains(host) || started.ContainsKey(host)) continue;
+                string creator = InferCreator("https://" + host + "/", c.Creator);
+                started[host] = creator;
+                foreach (string slug in slugs) probes.Add(new Candidate(creator, BuildProbeUrl(host, slug), "archive-probe"));
+            }
+            return probes;
+        }
+
         private static List<Candidate> GeneratedCandidates()
         {
             List<Candidate> list = new List<Candidate>();
@@ -375,6 +409,8 @@ namespace SkinClubGiveawayDesktop
                 Task<List<Candidate>> partnerSocials = DiscoverPartnerSocialsAsync();
                 Task<List<Candidate>> web = DiscoverWebAsync();
 
+                // Deep Search only looks for new giveaways. Old ones (back to ArchiveStart) are found once
+                // per site by the History tab's "Find old giveaways" (FindOldGiveawaysAsync).
                 enqueue(saved);
                 enqueue(GeneratedCandidates());
                 // Every creator domain already saved (for example one added by hand) is probed for its
@@ -400,28 +436,7 @@ namespace SkinClubGiveawayDesktop
 
                 List<GiveawayItem> useful = new List<GiveawayItem>();
                 GiveawayItem[] updates = await Task.WhenAll(validations);
-
-                // A page that could not be read at all is not "no giveaway here". Check those again,
-                // slowly and a few at a time, before accepting that they are unreachable.
-                for (int round = 1; round <= 3; round++)
-                {
-                    List<int> failed = new List<int>();
-                    for (int i = 0; i < updates.Length; i++) if (updates[i].Unreachable) failed.Add(i);
-                    if (failed.Count == 0) break;
-                    phase = "Deep Search: re-checking " + failed.Count + " unreachable pages (round " + round + " of 3)";
-                    ActivityLog.Write("SCAN", failed.Count + " pages could not be read; checking them again (round " + round + " of 3)");
-                    Interlocked.Add(ref checksTotal, failed.Count);
-                    await Task.Delay(2000 * round);
-                    SemaphoreSlim slow = new SemaphoreSlim(4, 4);
-                    List<Task<GiveawayItem>> again = new List<Task<GiveawayItem>>();
-                    foreach (int index in failed)
-                        again.Add(ValidateAsync(new Candidate(updates[index].Creator, updates[index].Url, updates[index].Source), slow));
-                    GiveawayItem[] redone = await Task.WhenAll(again);
-                    for (int k = 0; k < failed.Count; k++) updates[failed[k]] = redone[k];
-                }
-                LastUnreachable = updates.Count(delegate(GiveawayItem u) { return u.Unreachable; });
-                foreach (GiveawayItem u in updates.Where(delegate(GiveawayItem u) { return u.Unreachable; }))
-                    ActivityLog.Write("WARN", "Could not reach after retries: " + u.Url + " (" + u.Error + ")");
+                await RetryUnreachableAsync(updates, "Deep Search");
                 foreach (GiveawayItem u in updates)
                 {
                     string key = GiveawayKey(u.Url);
@@ -431,6 +446,7 @@ namespace SkinClubGiveawayDesktop
                 await FillMissingPrizePoolsAsync(data);
                 phase = "Deep Search: reading quizzes";
                 await RefreshQuizzesAsync(data);
+                await CheckWinsAsync(data);
                 data.LastScan = DateTime.UtcNow.ToString("o");
                 data.LastDeepScan = data.LastScan;
                 DataStore.Save(data);
@@ -439,6 +455,99 @@ namespace SkinClubGiveawayDesktop
             }
             finally { KnownItems = null; phase = "Idle"; ScanLock.Release(); }
         }
+
+        // A page that could not be read at all is not "no giveaway here". Check those again, slowly
+        // and a few at a time, before accepting that they are unreachable. Sets LastUnreachable.
+        private static async Task RetryUnreachableAsync(GiveawayItem[] updates, string label)
+        {
+            for (int round = 1; round <= 3; round++)
+            {
+                List<int> failed = new List<int>();
+                for (int i = 0; i < updates.Length; i++) if (updates[i].Unreachable) failed.Add(i);
+                if (failed.Count == 0) break;
+                phase = label + ": re-checking " + failed.Count + " unreachable pages (round " + round + " of 3)";
+                ActivityLog.Write("SCAN", failed.Count + " pages could not be read; checking them again (round " + round + " of 3)");
+                Interlocked.Add(ref checksTotal, failed.Count);
+                await Task.Delay(2000 * round);
+                SemaphoreSlim slow = new SemaphoreSlim(4, 4);
+                List<Task<GiveawayItem>> again = new List<Task<GiveawayItem>>();
+                foreach (int index in failed)
+                    again.Add(ValidateAsync(new Candidate(updates[index].Creator, updates[index].Url, updates[index].Source), slow));
+                GiveawayItem[] redone = await Task.WhenAll(again);
+                for (int k = 0; k < failed.Count; k++) updates[failed[k]] = redone[k];
+            }
+            LastUnreachable = updates.Count(delegate(GiveawayItem u) { return u.Unreachable; });
+            foreach (GiveawayItem u in updates.Where(delegate(GiveawayItem u) { return u.Unreachable; }))
+                ActivityLog.Write("WARN", "Could not reach after retries: " + u.Url + " (" + u.Error + ")");
+        }
+
+        // The creator sites (saved giveaways and the built-in list) whose old giveaways have not been
+        // searched yet, host -> creator name. Empty once every known site is done.
+        public static Dictionary<string, string> PendingArchiveSites(AppData data)
+        {
+            List<Candidate> sources = new List<Candidate>();
+            foreach (GiveawayItem i in data.Items) sources.Add(new Candidate(i.Creator, i.Url, "saved"));
+            sources.AddRange(GeneratedCandidates());
+            Dictionary<string, string> pending = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            ArchiveCandidates(sources, new HashSet<string>(data.ArchivedHosts ?? new List<string>(), StringComparer.OrdinalIgnoreCase), pending);
+            return pending;
+        }
+
+        // History tab, "Find old giveaways": checks every creator site not yet done for giveaways back to
+        // ArchiveStart, once. A site is marked done (ArchivedHosts) only when all of its pages could be
+        // read; a site with unreadable pages is tried again the next time. Deep Search never does this.
+        public static async Task<AppData> FindOldGiveawaysAsync(AppData data)
+        {
+            await ScanLock.WaitAsync();
+            try
+            {
+                phase = "Finding old giveaways";
+                if (data.ArchivedHosts == null) data.ArchivedHosts = new List<string>();
+                KnownItems = IndexKnown(data);
+                ResetChecks(0);
+                LastUnreachable = 0;
+                List<Candidate> sources = new List<Candidate>();
+                foreach (GiveawayItem i in data.Items) sources.Add(new Candidate(i.Creator, i.Url, "saved"));
+                sources.AddRange(GeneratedCandidates());
+                Dictionary<string, string> sites = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+                List<Candidate> probes = ArchiveCandidates(sources, new HashSet<string>(data.ArchivedHosts, StringComparer.OrdinalIgnoreCase), sites);
+                ActivityLog.Write("SCAN", "Finding old giveaways on " + sites.Count + " creator site" + (sites.Count == 1 ? "" : "s") +
+                    ", back to " + ArchiveStart.ToString("MMMM yyyy", System.Globalization.CultureInfo.InvariantCulture));
+
+                // Pages already saved are not fetched again.
+                HashSet<string> known = new HashSet<string>(data.Items.Select(delegate(GiveawayItem x) { return GiveawayKey(x.Url); }), StringComparer.OrdinalIgnoreCase);
+                HashSet<string> queued = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                SemaphoreSlim throttle = new SemaphoreSlim(AppSettings.Current.ProbeConcurrency, AppSettings.Current.ProbeConcurrency);
+                List<Task<GiveawayItem>> validations = new List<Task<GiveawayItem>>();
+                foreach (Candidate c in probes)
+                {
+                    string key = GiveawayKey(c.Url);
+                    if (key.Length == 0 || known.Contains(key) || !queued.Add(key)) continue;
+                    Interlocked.Increment(ref checksTotal);
+                    validations.Add(ValidateAsync(c, throttle));
+                }
+                GiveawayItem[] updates = await Task.WhenAll(validations);
+                await RetryUnreachableAsync(updates, "Finding old giveaways");
+
+                HashSet<string> unreachableHosts = new HashSet<string>(updates.Where(delegate(GiveawayItem u) { return u.Unreachable; })
+                    .Select(delegate(GiveawayItem u) { return GiveawayInfo.HostKey(u.Url); }), StringComparer.OrdinalIgnoreCase);
+                foreach (string host in sites.Keys)
+                    if (!unreachableHosts.Contains(host) && !data.ArchivedHosts.Contains(host, StringComparer.OrdinalIgnoreCase))
+                        data.ArchivedHosts.Add(host);
+                List<GiveawayItem> found = updates.Where(delegate(GiveawayItem u) { return u.Status == "active" || u.Status == "ended"; }).ToList();
+                LastOldGiveawaysFound = found.Count;
+                MergeItems(data, found);
+                phase = "Finding old giveaways: reading winners lists";
+                await CheckWinsAsync(data);
+                DataStore.Save(data);
+                ActivityLog.Write("SCAN", "Old-giveaway search complete; " + found.Count + " giveaway page" + (found.Count == 1 ? "" : "s") + " found");
+                return data;
+            }
+            finally { KnownItems = null; phase = "Idle"; ScanLock.Release(); }
+        }
+
+        // Pages the last old-giveaway search found (new and already saved ones are both counted).
+        public static int LastOldGiveawaysFound { get; private set; }
 
         public static async Task<GiveawayItem> ValidateOneAsync(string creator, string url)
         {

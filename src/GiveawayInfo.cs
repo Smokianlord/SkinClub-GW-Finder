@@ -63,6 +63,18 @@ namespace SkinClubGiveawayDesktop
             return host.StartsWith("www.") ? host.Substring(4) : host;
         }
 
+        // When a giveaway that was already over the first time it was found ended, for its place in
+        // History. Old pages found by the one-time old-giveaway search did not end today: they are
+        // placed a month after their dated slug (creator giveaways run about a month), never later
+        // than now.
+        public static DateTime FirstSeenEnded(string url, DateTime nowUtc)
+        {
+            DateTime dated = GiveawayDate(url);
+            if (dated == DateTime.MinValue) return nowUtc;
+            DateTime estimate = DateTime.SpecifyKind(dated.AddMonths(1), DateTimeKind.Utc);
+            return estimate < nowUtc ? estimate : nowUtc;
+        }
+
         public static DateTime Recency(GiveawayItem item)
         {
             DateTime timestamp;

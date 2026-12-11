@@ -66,7 +66,8 @@ object GiveawayInfo {
         "iNoToRiOuS" to "inotorious.club",
         "TCK10" to "tck10.club",
         "Karrigan" to "karrigan.club",
-        "Theasylum" to "theasylum.club"
+        "Theasylum" to "theasylum.club",
+        "Thewindoh" to "thewindoh.club"
     )
 
     private val domainCreators: Map<String, String> = buildMap {
@@ -102,6 +103,16 @@ object GiveawayInfo {
         } catch (_: Exception) {
             LocalDate.MIN
         }
+    }
+
+    // When a giveaway that was already over the first time it was found ended, for its place in
+    // History: old pages from Deep Search's two-year lookback are placed a month after their dated
+    // slug (creator giveaways run about a month), never later than now. Same rule as the desktop app.
+    fun firstSeenEnded(url: String?, now: Instant): Instant {
+        val dated = giveawayDate(url)
+        if (dated == LocalDate.MIN) return now
+        val estimate = dated.plusMonths(1).atStartOfDay(java.time.ZoneOffset.UTC).toInstant()
+        return if (estimate.isBefore(now)) estimate else now
     }
 
     fun hostKey(url: String?): String {

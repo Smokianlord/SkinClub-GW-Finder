@@ -35,7 +35,7 @@ namespace SkinClubGiveawayDesktop
         public static readonly Color LineStrong = Color.FromArgb(72, 67, 119); // #484377
         public static readonly Color Text = Color.FromArgb(247, 246, 255);
         public static readonly Color TextSoft = Color.FromArgb(222, 223, 247); // #DEDFF7
-        public static readonly Color Muted = Color.FromArgb(146, 141, 196);
+        public static readonly Color Muted = Color.FromArgb(178, 174, 222);
         public static readonly Color Pink = Color.FromArgb(255, 51, 200);      // #FF33C8
         public static readonly Color Hot = Color.FromArgb(255, 0, 94);         // #FF005E
         public static readonly Color Blue = Color.FromArgb(34, 3, 251);        // #2203FB
@@ -59,17 +59,12 @@ namespace SkinClubGiveawayDesktop
         public static Font NumberFont(float size) { return new Font(DisplayName, size); }
         public static Font MonoFont(float size) { return new Font(MonoName, size); }
 
-        // Angular "cut corner" shape used for buttons, chips and cards (top-left and bottom-right cut).
+        // The shape of buttons, chips and cards: a softly rounded rectangle. (It used to be an angular
+        // cut-corner shape; the name stays so every caller picks up the cleaner look.)
         public static GraphicsPath ChamferPath(Rectangle r, int cut)
         {
-            cut = Math.Max(0, Math.Min(cut, Math.Min(r.Width, r.Height) / 2));
-            GraphicsPath path = new GraphicsPath();
-            path.AddPolygon(new Point[]
-            {
-                new Point(r.Left + cut, r.Top), new Point(r.Right, r.Top), new Point(r.Right, r.Bottom - cut),
-                new Point(r.Right - cut, r.Bottom), new Point(r.Left, r.Bottom), new Point(r.Left, r.Top + cut)
-            });
-            return path;
+            int radius = Math.Max(3, Math.Min((int)Math.Round(cut * 0.8), Math.Min(r.Width, r.Height) / 2));
+            return RoundPath(r, radius);
         }
 
         // Paints the part of the window's backdrop that lies under this area of the control, so custom
@@ -175,7 +170,7 @@ namespace SkinClubGiveawayDesktop
             l.SetBounds(28, y, 504, 18);
             l.ForeColor = Color.FromArgb(255, 140, 220);
             l.BackColor = Color.Transparent;
-            l.Font = DisplayFont(8.5F);
+            l.Font = DisplayFont(9F);
             return l;
         }
 
@@ -226,8 +221,8 @@ namespace SkinClubGiveawayDesktop
                 (int)Math.Round(a.B * (1.0 - t) + b.B * t));
         }
 
-        // Angular raised face: a dark drop shadow, a gradient face with cut corners, a thin top highlight
-        // and a press-down offset. Returns the face rectangle.
+        // A flat rounded face with a thin border and a 1 px press-down offset. No drop shadow or shine:
+        // the face keeps the same size and place as before, so layouts line up. Returns the face rectangle.
         public static Rectangle Draw3D(Graphics g, Size size, Color top, Color bottom, Color border, bool pressed)
         {
             return Draw3D(g, size, top, bottom, border, pressed, LinearGradientMode.Vertical);
@@ -235,24 +230,12 @@ namespace SkinClubGiveawayDesktop
 
         public static Rectangle Draw3D(Graphics g, Size size, Color top, Color bottom, Color border, bool pressed, LinearGradientMode direction)
         {
-            Rectangle shadowRect = new Rectangle(2, 5, Math.Max(1, size.Width - 5), Math.Max(1, size.Height - 7));
-            using (GraphicsPath sp = ChamferPath(shadowRect, 9))
-            using (SolidBrush sb = new SolidBrush(Color.FromArgb(140, 4, 2, 14)))
-                g.FillPath(sb, sp);
-            Rectangle face = new Rectangle(1, pressed ? 3 : 1, Math.Max(1, size.Width - 4), Math.Max(1, size.Height - 7));
-            using (GraphicsPath path = ChamferPath(face, 9))
+            Rectangle face = new Rectangle(1, pressed ? 2 : 1, Math.Max(1, size.Width - 4), Math.Max(1, size.Height - 7));
+            using (GraphicsPath path = RoundPath(face, 8))
             using (LinearGradientBrush fill = new LinearGradientBrush(face, top, bottom, direction))
-            using (Pen pen = new Pen(border, 1.2F))
+            using (Pen pen = new Pen(border, 1F))
             {
                 g.FillPath(fill, path);
-                using (LinearGradientBrush shine = new LinearGradientBrush(face, Color.FromArgb(46, 255, 255, 255), Color.FromArgb(0, 255, 255, 255), LinearGradientMode.Vertical))
-                {
-                    Rectangle upper = new Rectangle(face.X, face.Y, face.Width, Math.Max(1, face.Height / 2));
-                    GraphicsState s = g.Save();
-                    g.SetClip(path);
-                    g.FillRectangle(shine, upper);
-                    g.Restore(s);
-                }
                 g.DrawPath(pen, path);
             }
             return face;
@@ -307,7 +290,7 @@ namespace SkinClubGiveawayDesktop
     // History / Logs navigation. Labels are drawn in capitals.
     public class UiButton : Button
     {
-        private static readonly Font BadgeFont = Ui.DisplayFont(8.5F);
+        private static readonly Font BadgeFont = Ui.DisplayFont(9F);
         private string badge;
         private bool selected;
         private bool hover;
@@ -349,14 +332,14 @@ namespace SkinClubGiveawayDesktop
 
         private int BadgeWidth()
         {
-            return Math.Max(24, TextRenderer.MeasureText(badge ?? "", BadgeFont, new Size(1000, 40), TextFormatFlags.NoPadding).Width + 14);
+            return Math.Max(30, TextRenderer.MeasureText(badge ?? "", BadgeFont, new Size(1000, 40), TextFormatFlags.NoPadding).Width + 20);
         }
 
         public void FitToContent()
         {
             if (Kind != UiButtonKind.Tab) return;
-            int w = 40 + TextRenderer.MeasureText(Label, Font, new Size(1000, 40), TextFormatFlags.NoPadding).Width;
-            if (!string.IsNullOrEmpty(badge)) w += 10 + BadgeWidth();
+            int w = 36 + TextRenderer.MeasureText(Label, Font, new Size(1000, 40), TextFormatFlags.NoPadding).Width;
+            if (!string.IsNullOrEmpty(badge)) w += 8 + BadgeWidth();
             Width = w;
         }
 
@@ -414,9 +397,9 @@ namespace SkinClubGiveawayDesktop
             }
             else
             {
-                top = Ui.Surface3;
-                bottom = Ui.Surface;
-                border = Ui.LineStrong;
+                top = Ui.Mix(Ui.Surface2, Ui.Surface3, 0.5);
+                bottom = top;
+                border = Ui.Line;
                 fore = Kind == UiButtonKind.Tab ? Ui.TextSoft : Ui.Text;
                 if (hover && Enabled)
                 {
@@ -431,6 +414,12 @@ namespace SkinClubGiveawayDesktop
                 bottom = Ui.Mix(bottom, Ui.Surface, 0.7);
                 border = Ui.Mix(border, Ui.Line, 0.7);
                 fore = Ui.Muted;
+            }
+
+            if (Kind == UiButtonKind.Tab)
+            {
+                RenderTab(g);
+                return;
             }
 
             if (glow)
@@ -452,26 +441,56 @@ namespace SkinClubGiveawayDesktop
                 using (Pen focus = new Pen(Color.FromArgb(160, 255, 255, 255)) { DashStyle = DashStyle.Dot })
                     g.DrawPath(focus, focusPath);
 
-            if (Kind == UiButtonKind.Tab && !string.IsNullOrEmpty(badge))
+            TextRenderer.DrawText(g, Label, Font, face, fore,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
+        }
+
+        // A navigation tab: a soft dim pill with a hairline edge (brighter on hover); the selected tab
+        // is tinted with its color, has a colored edge and an accent underline. Same look as the phone.
+        private void RenderTab(Graphics g)
+        {
+            Rectangle face = new Rectangle(1, 1, Math.Max(1, Width - 4), Math.Max(1, Height - 7));
+            Color fore = selected ? Color.White : (hover && Enabled ? Ui.Text : Ui.TextSoft);
+            if (!Enabled) fore = Ui.Muted;
+            Color fillColor = selected ? Color.FromArgb(70, AccentColor)
+                : Color.FromArgb(hover && Enabled ? 200 : 130, Ui.Surface2);
+            Color edgeColor = selected ? Color.FromArgb(170, AccentColor)
+                : Color.FromArgb(hover && Enabled ? 200 : 120, Ui.Line);
+            using (GraphicsPath path = Ui.RoundPath(face, 8))
             {
-                int textWidth = TextRenderer.MeasureText(Label, Font, new Size(1000, 40), TextFormatFlags.NoPadding).Width;
-                int bw = BadgeWidth();
-                int total = textWidth + 10 + bw;
-                int x = face.X + (face.Width - total) / 2;
-                TextRenderer.DrawText(g, Label, Font, new Rectangle(x, face.Y, textWidth + 2, face.Height), fore,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
-                Rectangle pill = new Rectangle(x + textWidth + 10, face.Y + (face.Height - 20) / 2, bw, 20);
-                using (GraphicsPath path = Ui.ChamferPath(pill, 5))
-                using (SolidBrush b = new SolidBrush(selected ? AccentColor : Color.FromArgb(150, 8, 6, 22)))
-                    g.FillPath(b, path);
-                TextRenderer.DrawText(g, badge, BadgeFont, new Rectangle(pill.X, pill.Y + 1, pill.Width, pill.Height), selected ? Ui.Bg : Ui.TextSoft,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+                using (SolidBrush fill = new SolidBrush(fillColor)) g.FillPath(fill, path);
+                using (Pen edge = new Pen(edgeColor)) g.DrawPath(edge, path);
+            }
+            if (selected)
+                using (GraphicsPath bar = Ui.RoundPath(new Rectangle(face.X + 14, face.Bottom - 3, Math.Max(2, face.Width - 28), 3), 1))
+                using (SolidBrush b = new SolidBrush(AccentColor))
+                    g.FillPath(b, bar);
+
+            int textWidth = TextRenderer.MeasureText(Label, Font, new Size(1000, 40), TextFormatFlags.NoPadding).Width;
+            bool hasBadge = !string.IsNullOrEmpty(badge);
+            int bw = hasBadge ? BadgeWidth() : 0;
+            int total = textWidth + (hasBadge ? 8 + bw : 0);
+            int x = face.X + (face.Width - total) / 2;
+            TextRenderer.DrawText(g, Label, Font, new Rectangle(x, face.Y, textWidth + 2, face.Height), fore,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
+            if (!hasBadge) return;
+            Rectangle pill = new Rectangle(x + textWidth + 8, face.Y + (face.Height - 22) / 2, bw, 22);
+            using (GraphicsPath path = Ui.RoundPath(pill, 11))
+            using (SolidBrush b = new SolidBrush(selected ? AccentColor : Color.FromArgb(160, Ui.Surface3)))
+                g.FillPath(b, path);
+            if (selected)
+            {
+                // Dark digits on a bright pill: colour-fringed ClearType smears them, so use plain greyscale smoothing.
+                System.Drawing.Text.TextRenderingHint oldHint = g.TextRenderingHint;
+                g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+                using (StringFormat sf = new StringFormat { Alignment = StringAlignment.Center, LineAlignment = StringAlignment.Center })
+                using (SolidBrush ink = new SolidBrush(Ui.Bg))
+                    g.DrawString(badge, BadgeFont, ink, new RectangleF(pill.X, pill.Y + 0.5f, pill.Width, pill.Height), sf);
+                g.TextRenderingHint = oldHint;
             }
             else
-            {
-                TextRenderer.DrawText(g, Label, Font, face, fore,
-                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding | TextFormatFlags.EndEllipsis);
-            }
+                TextRenderer.DrawText(g, badge, BadgeFont, new Rectangle(pill.X, pill.Y + 1, pill.Width, pill.Height), Ui.TextSoft,
+                    TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         }
     }
 

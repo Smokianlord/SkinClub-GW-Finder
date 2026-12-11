@@ -245,7 +245,10 @@ object JsonCodec {
         joinedUpdatedAt = map.str("JoinedUpdatedAt"),
         historySince = map.str("HistorySince"),
         renderedAt = map.str("RenderedAt"),
-        endsAt = map.str("EndsAt")
+        endsAt = map.str("EndsAt"),
+        wonPrize = map.str("WonPrize"),
+        resultsCheckedAt = map.str("ResultsCheckedAt"),
+        winIdentity = map.str("WinIdentity")
     )
 
     fun encodeGiveawayItem(item: GiveawayItem, includeSyncExtras: Boolean = true): Map<String, Any?> {
@@ -271,6 +274,9 @@ object JsonCodec {
         m["HistorySince"] = item.historySince
         m["RenderedAt"] = item.renderedAt
         m["EndsAt"] = item.endsAt
+        m["WonPrize"] = item.wonPrize
+        m["ResultsCheckedAt"] = item.resultsCheckedAt
+        m["WinIdentity"] = item.winIdentity
         return m
     }
 
@@ -288,7 +294,8 @@ object JsonCodec {
             items = rawItems,
             quizzes = rawQuizzes,
             lastScan = root.str("LastScan"),
-            lastDeepScan = root.str("LastDeepScan")
+            lastDeepScan = root.str("LastDeepScan"),
+            archivedHosts = (root["ArchivedHosts"] as? List<Any?>).orEmpty().mapNotNull { (it as? String)?.trim()?.ifEmpty { null } }
         )
     }
 
@@ -298,6 +305,7 @@ object JsonCodec {
         root["Quizzes"] = data.quizzes.map { encodeGiveawayItem(it, includeSyncExtras) }
         root["LastScan"] = data.lastScan
         root["LastDeepScan"] = data.lastDeepScan
+        root["ArchivedHosts"] = data.archivedHosts
         return SimpleJson.stringify(root)
     }
 
@@ -318,7 +326,8 @@ object JsonCodec {
             deadlineRecheckMinutes = root.intOr("DeadlineRecheckMinutes", defaults.deadlineRecheckMinutes),
             syncPort = root.intOr("SyncPort", defaults.syncPort),
             customSyncUrl = root.strOr("CustomSyncUrl", defaults.customSyncUrl),
-            wirelessSyncEnabled = root.boolOr("WirelessSyncEnabled", defaults.wirelessSyncEnabled)
+            wirelessSyncEnabled = root.boolOr("WirelessSyncEnabled", defaults.wirelessSyncEnabled),
+            steamIdentity = root.strOr("SteamIdentity", defaults.steamIdentity)
         ).normalized()
     }
 
@@ -339,6 +348,7 @@ object JsonCodec {
         m["SyncPort"] = n.syncPort
         m["CustomSyncUrl"] = n.customSyncUrl
         m["WirelessSyncEnabled"] = n.wirelessSyncEnabled
+        m["SteamIdentity"] = n.steamIdentity
         return SimpleJson.stringify(m)
     }
 

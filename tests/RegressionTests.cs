@@ -121,13 +121,11 @@ static class RegressionTests
         history.Items.Add(data.Items[0]);
         history.Items.Add(data.Items[2]);
         DataStore.Save(history);
-        Check(history.Items.Count == 32, "History cap preserves active and joined entries");
-        Check(!history.Items.Any(i => i.Url == "https://history.club/5") && history.Items.Any(i => i.Url == "https://history.club/6"), "Only the 30 most recent history entries survive regardless of age");
-        Check(history.Items.Any(i => i.Url == "https://legacy.club/"), "Legacy history falls back to last checked time");
-        Check(DataStore.Load().Items.Count == 32, "History cap persists after reload");
+        Check(history.Items.Count == 38, "Saving never removes history, active or joined entries");
+        Check(DataStore.Load().Items.Count == 38, "Every history entry is still there after reload");
         history.Items.Add(new GiveawayItem { Url = "https://newest.club/", Status = "ended", HistorySince = DateTime.UtcNow.ToString("o") });
         File.WriteAllText(DataStore.DataFile, new System.Web.Script.Serialization.JavaScriptSerializer().Serialize(history));
-        Check(DataStore.Load().Items.Count == 32 && !File.ReadAllText(DataStore.DataFile).Contains("https://history.club/6\""), "Loading oversized history removes and persists excess entries");
+        Check(DataStore.Load().Items.Count == 39 && File.ReadAllText(DataStore.DataFile).Contains("https://history.club/0\""), "Loading a large history keeps every entry");
         AppSettings tuned = new AppSettings { RefreshMinutes = 0, HistoryLimit = 100000, HttpTimeoutSeconds = -5 };
         AppSettings.Current = tuned;
         Check(tuned.RefreshMinutes == 1 && tuned.HistoryLimit == 500 && tuned.HttpTimeoutSeconds == 3, "Settings values are clamped to safe ranges");
@@ -182,8 +180,38 @@ static class RegressionTests
         pruned.Items.Add(new GiveawayItem { Creator = "Old", Url = "https://oldcreator.club/010926/", Status = "ended", HistorySince = DateTime.UtcNow.AddYears(-1).ToString("o") });
         for (int n = 0; n < 40; n++)
             pruned.Items.Add(new GiveawayItem { Creator = "Busy", Url = "https://busy.club/01" + (n % 12 + 1).ToString("00") + "26/?n=" + n, Status = "ended", HistorySince = DateTime.UtcNow.AddMinutes(-n).ToString("o") });
+        AppSettings.Current = new AppSettings { HistoryLimit = 5 };
         DataStore.Save(pruned);
-        Check(pruned.Items.Any(i => i.Url == "https://oldcreator.club/010926/"), "History cap never drops a creator's latest giveaway");
+        AppData reloaded = DataStore.Load();
+        Check(pruned.Items.Count == 41 && reloaded.Items.Count == 41, "History keeps every ended giveaway: nothing is deleted on save or load");
+        AppSettings.Current = new AppSettings();
+
+        // The old-giveaway search goes back to a fixed month (December 2024): the 1st-3rd of every
+        // month from this one back to it, newest first, and nothing older.
+        System.Collections.Generic.List<string> archive = Scanner.ArchiveSlugs();
+        DateTime thisMonth = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+        int months = (thisMonth.Year - 2024) * 12 + thisMonth.Month - 12 + 1;
+        Check(Scanner.ArchiveStart == new DateTime(2024, 12, 1) && archive.Count == months * 3 && archive[0] == thisMonth.ToString("ddMMyy") &&
+              archive.Contains("011224") && archive.Contains("031224") && !archive.Contains("011124"),
+            "The old-giveaway search covers the 1st to 3rd of every month back to December 2024 and no further");
+        System.Collections.Generic.Dictionary<string, string> started = new System.Collections.Generic.Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        System.Collections.Generic.List<Candidate> probes = Scanner.ArchiveCandidates(new[] {
+            new Candidate("Mc", "https://mcnasty.club/011126/", "saved"), new Candidate("Mc", "https://www.mcnasty.club/011226/", "saved"),
+            new Candidate("Done", "https://done.club/011126/", "saved"), new Candidate("Tg", "https://t.me/skinclubcs2", "telegram") },
+            new System.Collections.Generic.List<string> { "done.club" }, started);
+        Check(started.Count == 1 && probes.Count == archive.Count && probes.Any(c => c.Url == "https://mcnasty.club/" + thisMonth.AddMonths(-5).ToString("ddMMyy") + "/"),
+            "Each creator site is searched for old giveaways once; sites already done are skipped");
+        AppData pendingData = new AppData();
+        pendingData.Items.Add(new GiveawayItem { Creator = "Mc", Url = "https://mcnasty.club/011126/", Status = "active" });
+        pendingData.Items.Add(new GiveawayItem { Creator = "New", Url = "https://brandnewsite.club/011126/", Status = "active" });
+        pendingData.ArchivedHosts.Add("mcnasty.club");
+        System.Collections.Generic.Dictionary<string, string> pendingSites = Scanner.PendingArchiveSites(pendingData);
+        Check(!pendingSites.ContainsKey("mcnasty.club") && pendingSites.ContainsKey("brandnewsite.club") && pendingSites.ContainsKey("thewindoh.club"),
+            "Sites still to search for old giveaways: new and built-in sites, not ones already done");
+        DateTime nowUtc = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
+        Check(GiveawayInfo.FirstSeenEnded("https://mcnasty.club/010726/", nowUtc) == new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc) &&
+              GiveawayInfo.FirstSeenEnded("https://x.club/011226/", nowUtc) == nowUtc,
+            "An old giveaway found already over is placed in History by its date, not as ended today");
 
         typeof(Scanner).GetField("Client", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null,
             new HttpClient(new FixedPageHandler("<html><body>Tickets left: 0 / 500 <a href=\"https://skin.club/?promocode=LP-XTVFAGX7QP9W\">go</a></body></html>")));
@@ -425,7 +453,14 @@ static class RegressionTests
             Check(grid.Rows.Count == 1, "Leaving Joined restores history when below the cap");
             ((Button)Field(form, "historyButton")).PerformClick();
             Check(grid.Rows.Count == 1, "Selected History tab remains on History when clicked again");
+            Button oldButton = (Button)Field(form, "oldGiveawaysButton");
+            Check(oldButton.Visible && oldButton.Text.StartsWith("Find old giveaways (") && oldButton.Enabled,
+                "History shows the Find old giveaways button with the number of sites still to search");
+            Check(!grid.Columns["JoinedAction"].Visible, "History shows no join button: its giveaways are already over");
+            using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
+            { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "history-window.png")); }
             ((Button)Field(form, "activeButton")).PerformClick();
+            Check(!oldButton.Visible, "The Find old giveaways button is only on the History tab");
             Check(grid.Rows.Count == 2, "Active tab returns to unjoined active giveaways");
             form.Size = form.MinimumSize;
             Application.DoEvents();
@@ -454,6 +489,22 @@ static class RegressionTests
                     "Long giveaway links are shown in full at minimum size");
             using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
             { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "minimum-window.png")); }
+            // Won tab: even a very long skin name is shown in full at the minimum window size.
+            const string longSkin = "★ StatTrak™ Butterfly Knife | Gamma Doppler Emerald (Battle-Scarred)";
+            AppData uiData = (AppData)Field(form, "data");
+            GiveawayItem longWin = new GiveawayItem { Creator = "Longwin", Url = "https://longwin.club/010726/", Status = "ended", WonPrize = longSkin, Deadline = "Ended" };
+            uiData.Items.Add(longWin);
+            ((Button)Field(form, "wonButton")).PerformClick();
+            Application.DoEvents();
+            int prizeRoom = grid.Columns["PrizePool"].Width - 16 * 2 - 28 - 30;
+            using (Font prizeBold = Ui.DisplayFont(10F))
+                Check(grid.Rows.Count >= 1 && TextRenderer.MeasureText(longSkin, prizeBold, new Size(4000, 60), TextFormatFlags.NoPadding).Width <= prizeRoom &&
+                      grid.GetCellDisplayRectangle(grid.Columns["PrizePool"].Index, 0, false).Right <= grid.ClientSize.Width,
+                    "Won tab sizes the prize column to the longest skin name, shown in full at minimum size");
+            using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
+            { form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size)); bitmap.Save(Path.Combine(folder, "won-window.png")); }
+            uiData.Items.Remove(longWin);
+            ((Button)Field(form, "activeButton")).PerformClick();
             form.Size = new Size(1240, 800);
             Application.DoEvents();
             using (Bitmap bitmap = new Bitmap(form.Width, form.Height))
@@ -534,6 +585,110 @@ static class RegressionTests
             Check(names() == "Zed,Max,Amy", "Returning to History keeps newest-ended first");
             Call(orderForm, "GridColumnHeaderMouseClick", orderGrid, new DataGridViewCellMouseEventArgs(orderGrid.Columns["Deadline"].Index, -1, 0, 0, new MouseEventArgs(MouseButtons.Left, 1, 0, 0, 0)));
             Check(names() == "Amy,Max,Zed", "Clicking the History deadline header reverses the order");
+        }
+
+        // ---- Your prizes: winners lists ----
+        string winnersHtml =
+            "<table><tr class=\"card-more\"><td><div class=\"nick-name\"><div class=\"nick-name-count\">1</div><div class=\"nick-name-item\">" +
+            "<a class=\"nick-name-el with-icons btn-main\" href=\"https://steamcommunity.com/profiles/76561190000000042\" target=\"_blank\">" +
+            "<div class=\"nick-name-el__text\">Finding Dori</div></a></div></div></td><td><div class=\"prize-t-area\"><div class=\"prize-t-area-el\">" +
+            "<div class=\"prize-t-area-el-main-title\">&#9733; Talon Knife</div><div class=\"prize-t-area-el-sub-title\">Fade</div>" +
+            "<div class=\"prize-t-area-el-main-title\">Minimal Wear</div></div></div></td></tr>" +
+            "<tr class=\"card-more hidden\"><td><a class=\"nick-name-el\" href=\"https://steamcommunity.com/id/CoolVanity\"><div class=\"nick-name-el__text\">Cool  Guy</div></a></td>" +
+            "<td><div class=\"prize-t-area-el-main-title\">AK-47</div><div class=\"prize-t-area-el-sub-title\">Neon Rider</div></td></tr>" +
+            "<tr class=\"card-more hidden\"><td><a class=\"nick-name-el\" href=\"https://steamcommunity.com/profiles/76561190000000001\"><div class=\"nick-name-el__text\">Participant</div></a></td><td>5</td></tr></table>";
+        List<GiveawayWinner> winners = Scanner.ParseWinners(winnersHtml);
+        Check(winners.Count == 2 && winners[0].SteamId == "76561190000000042" && winners[0].Prize == "★ Talon Knife | Fade (Minimal Wear)",
+            "A winners list is read: Steam ID, name and prize of each winner, participants skipped");
+        Check(Scanner.ParseWinners("<tr class=\"card-more\"><td><a class=\"nick-name-el\" href=\"https://steamcommunity.com/profiles/76561190000000001\"></a></td><td>5</td></tr>").Count == 0,
+            "A running giveaway's participant list is not mistaken for winners");
+        Check(Scanner.IsWinFor(winners[0], Scanner.IdentityKey("https://steamcommunity.com/profiles/76561190000000042/")) &&
+              Scanner.IsWinFor(winners[0], Scanner.IdentityKey("76561190000000042")) &&
+              Scanner.IsWinFor(winners[0], Scanner.IdentityKey("  finding   DORI ")) &&
+              Scanner.IsWinFor(winners[1], Scanner.IdentityKey("steamcommunity.com/id/coolvanity")) &&
+              !Scanner.IsWinFor(winners[0], Scanner.IdentityKey("Finding")) && Scanner.IdentityKey("  ") == "",
+            "Your Steam profile link, SteamID64 or Steam name finds your prize, and nothing else does");
+
+        // A giveaway you won is never deleted.
+        AppSettings.Current = new AppSettings { HistoryLimit = 5 };
+        AppData wonKeep = new AppData();
+        wonKeep.Items.Add(new GiveawayItem { Creator = "W", Url = "https://won.club/010826/", Status = "ended", WonPrize = "AK-47 | Redline",
+            HistorySince = DateTime.UtcNow.AddYears(-1).ToString("o") });
+        for (int n = 0; n < 12; n++)
+            wonKeep.Items.Add(new GiveawayItem { Creator = "X" + n, Url = "https://x" + n + ".club/0" + (n % 9 + 1) + "0926/", Status = "ended", HistorySince = DateTime.UtcNow.AddMinutes(-n).ToString("o") });
+        DataStore.Save(wonKeep);
+        Check(wonKeep.Items.Any(i => i.Url == "https://won.club/010826/"), "A giveaway you won is never deleted");
+        AppSettings.Current = new AppSettings();
+
+        // An Arabic page whose countdown says "the end" (maherco.club) is ended, not active.
+        ParseResult arabicCountdown = Scanner.ParsePage("<html><body><div>التذاكر المتبقية:</div><div>631 / 1000</div>" +
+            "<div>الوقت المتبقي حتى النهاية:</div><div>النهاية</div></body></html>");
+        Check(arabicCountdown.Status == "ended" && arabicCountdown.Deadline == "Ended", "An Arabic page whose countdown reads \"the end\" is classified as ended");
+
+        // ---- Sync merge: sites already searched for old giveaways are never dropped ----
+        {
+            MethodInfo mergeDicts = typeof(WirelessSyncService).GetMethod("MergeDicts", BindingFlags.NonPublic | BindingFlags.Static);
+            Dictionary<string, object> pcSide = new Dictionary<string, object> { { "Items", new List<object>() }, { "Quizzes", new List<object>() },
+                { "ArchivedHosts", new List<object> { "mcnasty.club", "joaco.club" } } };
+            Dictionary<string, object> phoneSide = new Dictionary<string, object> { { "Items", new List<object>() }, { "Quizzes", new List<object>() } };
+            object result = mergeDicts.Invoke(null, new object[] { pcSide, phoneSide, new Dictionary<string, object>(), new Dictionary<string, object>(), "SCU-TEST", "dev" });
+            Dictionary<string, object> mergedData = (Dictionary<string, object>)result.GetType().GetField("Data").GetValue(result);
+            List<object> hosts = (List<object>)mergedData["ArchivedHosts"];
+            phoneSide["ArchivedHosts"] = new List<object> { "Joaco.club", "vitokng.club" };
+            object result2 = mergeDicts.Invoke(null, new object[] { pcSide, phoneSide, new Dictionary<string, object>(), new Dictionary<string, object>(), "SCU-TEST", "dev" });
+            List<object> hosts2 = (List<object>)((Dictionary<string, object>)result2.GetType().GetField("Data").GetValue(result2))["ArchivedHosts"];
+            Check(hosts.Count == 2 && hosts2.Count == 3 && hosts2.Contains("vitokng.club"),
+                "Sync keeps the sites already searched for old giveaways (joined from both sides, never dropped)");
+        }
+
+        // ---- Sync merge: the same protections as a scan ----
+        Dictionary<string, object> pcEnded = new Dictionary<string, object> { { "Status", "ended" }, { "Deadline", "Ended" }, { "HistorySince", "2026-11-01T00:00:00Z" } };
+        Dictionary<string, object> phoneActive = new Dictionary<string, object> { { "Status", "active" }, { "Deadline", "-" }, { "HistorySince", null } };
+        WirelessSyncService.ApplyStatusGuards(phoneActive, pcEnded);
+        Check((string)phoneActive["Status"] == "ended" && (string)phoneActive["HistorySince"] == "2026-11-01T00:00:00Z",
+            "Sync: a newer check without a future deadline does not reopen an ended giveaway");
+        Dictionary<string, object> phoneUnknown = new Dictionary<string, object> { { "Status", "unknown" }, { "Deadline", "-" }, { "HistorySince", null } };
+        WirelessSyncService.ApplyStatusGuards(phoneUnknown, new Dictionary<string, object> { { "Status", "active" }, { "Deadline", "DEC 31, 2099" }, { "HistorySince", null } });
+        Check((string)phoneUnknown["Status"] == "active" && (string)phoneUnknown["Deadline"] == "DEC 31, 2099", "Sync: an unclassified newer check does not hide a known status");
+        Dictionary<string, object> extended = new Dictionary<string, object> { { "Status", "active" }, { "Deadline", "DEC 31, 2099" }, { "HistorySince", null } };
+        WirelessSyncService.ApplyStatusGuards(extended, pcEnded);
+        Check((string)extended["Status"] == "active", "Sync: an extended giveaway with a future deadline is reopened");
+        Dictionary<string, object> noResult = new Dictionary<string, object> { { "WonPrize", null }, { "ResultsCheckedAt", null }, { "WinIdentity", null } };
+        WirelessSyncService.ApplyWinResult(noResult, new Dictionary<string, object> { { "WonPrize", "AK-47 | Redline" }, { "ResultsCheckedAt", "2026-12-01T00:00:00Z" }, { "WinIdentity", "id:1" } });
+        Check((string)noResult["WonPrize"] == "AK-47 | Redline", "Sync: a win found on the other device is kept");
+
+        // ---- Sync authentication: Wi-Fi needs the QR token, a USB cable (loopback) does not ----
+        using (WirelessSyncService sync = new WirelessSyncService())
+        {
+            sync.StartServer();
+            if (sync.IsListening)
+            {
+                Func<string, string, int> post = delegate(string host, string token)
+                {
+                    HttpWebRequest req = (HttpWebRequest)WebRequest.Create("http://" + host + ":" + WirelessSyncService.DefaultPort + "/sync");
+                    req.Method = "POST";
+                    req.ContentType = "application/json";
+                    if (token != null) req.Headers["X-Sync-Token"] = token;
+                    byte[] body = System.Text.Encoding.UTF8.GetBytes("{\"UserId\":\"" + sync.ActiveProfile.UserId + "\",\"AppData\":{\"Items\":[],\"Quizzes\":[]}}");
+                    using (Stream s = req.GetRequestStream()) s.Write(body, 0, body.Length);
+                    try { using (HttpWebResponse r = (HttpWebResponse)req.GetResponse()) return (int)r.StatusCode; }
+                    catch (WebException wex) { return wex.Response == null ? -1 : (int)((HttpWebResponse)wex.Response).StatusCode; }
+                };
+                Check(post("127.0.0.1", null) == 200, "Sync over a USB cable (loopback) works without the QR token");
+                string lan = WirelessSyncService.LocalIpv4Addresses().FirstOrDefault();
+                if (lan != null)
+                {
+                    Check(post(lan, null) == 403, "Sync over Wi-Fi without the QR token is refused");
+                    Check(post(lan, "wrong") == 403, "Sync over Wi-Fi with a wrong token is refused");
+                    Check(post(lan, sync.Config.PairToken) == 200, "Sync over Wi-Fi with the QR token works");
+                }
+                HttpWebRequest qr = (HttpWebRequest)WebRequest.Create("http://127.0.0.1:" + WirelessSyncService.DefaultPort + "/qr");
+                int qrStatus;
+                try { using (HttpWebResponse r = (HttpWebResponse)qr.GetResponse()) qrStatus = (int)r.StatusCode; }
+                catch (WebException wex) { qrStatus = wex.Response == null ? -1 : (int)((HttpWebResponse)wex.Response).StatusCode; }
+                Check(qrStatus == 404, "The pairing token is not served to the network (no /qr endpoint)");
+            }
+            sync.StopServer();
         }
 
         CheckDialogLayout(new SettingsForm(), "Settings dialog");

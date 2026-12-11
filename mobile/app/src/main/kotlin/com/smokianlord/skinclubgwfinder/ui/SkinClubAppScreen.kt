@@ -27,6 +27,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -134,17 +135,14 @@ fun SkinClubAppScreen(
                         Text(
                             text = "SKINCLUB GW FINDER",
                             color = ScColors.Text,
-                            fontSize = 15.sp,
+                            fontSize = 13.5.sp,
                             fontWeight = FontWeight.ExtraBold,
-                            maxLines = 1
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "v2.4.1",
-                            color = ScColors.Pink,
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Bold
-                        )
+
                     }
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -183,10 +181,19 @@ fun SkinClubAppScreen(
                 }
 
                 ActionButton(
+                    label = "SETTINGS",
+                    primary = false,
+                    enabled = true,
+                    compact = true,
+                    onClick = { showSettings = true }
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                ActionButton(
                     label = if (state.syncing) "SYNC..." else "SYNC",
                     primary = false,
                     accentBorder = if (state.wirelessPcSeen || state.usbBridgeOnline) ScColors.Lime else ScColors.Cyan,
                     enabled = !state.syncing,
+                    compact = true,
                     onClick = {
                         viewModel.probeUsbBridgeSilent()
                         showSync = true
@@ -203,85 +210,82 @@ fun SkinClubAppScreen(
                         Brush.horizontalGradient(
                             listOf(
                                 Color.Transparent,
-                                ScColors.Hot.copy(alpha = 0.8f),
-                                ScColors.Pink.copy(alpha = 0.8f),
+                                ScColors.Hot.copy(alpha = 0.45f),
+                                ScColors.Pink.copy(alpha = 0.45f),
                                 Color.Transparent
                             )
                         )
                     )
             )
 
-            // Action Buttons Row (all 4 buttons fit cleanly without horizontal clipping)
+            // The three scan actions, with room between them (Settings sits by Sync in the header).
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 ActionButton(
                     label = "DEEP SEARCH",
                     primary = true,
                     enabled = !state.scanning,
-                    modifier = Modifier.weight(1.22f),
+                    modifier = Modifier.weight(1.3f),
                     onClick = { viewModel.deepSearch(manual = true) }
                 )
                 ActionButton(
                     label = "REFRESH",
                     primary = false,
                     enabled = !state.scanning,
-                    modifier = Modifier.weight(0.92f),
+                    modifier = Modifier.weight(1f),
                     onClick = { viewModel.refresh(manual = true) }
                 )
                 ActionButton(
                     label = "ADD LINKS",
                     primary = false,
                     enabled = !state.scanning,
-                    modifier = Modifier.weight(1.0f),
+                    modifier = Modifier.weight(1f),
                     onClick = { showAddLinks = true }
-                )
-                ActionButton(
-                    label = "SETTINGS",
-                    primary = false,
-                    enabled = true,
-                    modifier = Modifier.weight(0.92f),
-                    onClick = { showSettings = true }
                 )
             }
 
             // Stats Strip (2x2 grid matching PC's 4 tiles)
             StatsGrid(state = state, onSelectTab = { viewModel.selectTab(it) })
 
-            // Main 4 Tabs Row (Logs sits in bottom bar just like PC MainForm.cs)
+            // Tabs: a scrollable row of pills sized to their text, so counts are never cut off.
             Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 TabChip(
                     label = "CREATOR",
                     badge = state.counts.creator.toString(),
                     selected = state.activeTab == MainTab.CREATOR,
-                    accent = ScColors.Lime,
-                    modifier = Modifier.weight(1.10f)
+                    accent = ScColors.Lime
                 ) { viewModel.selectTab(MainTab.CREATOR) }
                 TabChip(
                     label = "QUIZZES",
                     badge = state.counts.quizzes.toString(),
                     selected = state.activeTab == MainTab.QUIZZES,
-                    accent = ScColors.QuizPurple,
-                    modifier = Modifier.weight(0.98f)
+                    accent = ScColors.QuizPurple
                 ) { viewModel.selectTab(MainTab.QUIZZES) }
                 TabChip(
                     label = "JOINED",
                     badge = state.counts.joined.toString(),
                     selected = state.activeTab == MainTab.JOINED,
-                    accent = ScColors.Cyan,
-                    modifier = Modifier.weight(0.93f)
+                    accent = ScColors.Cyan
                 ) { viewModel.selectTab(MainTab.JOINED) }
                 TabChip(
                     label = "HISTORY",
                     badge = state.counts.history.toString(),
                     selected = state.activeTab == MainTab.HISTORY,
-                    accent = ScColors.Gold,
-                    modifier = Modifier.weight(1.10f)
+                    accent = ScColors.Gold
                 ) { viewModel.selectTab(MainTab.HISTORY) }
+                TabChip(
+                    label = "WON",
+                    badge = state.counts.won.toString(),
+                    selected = state.activeTab == MainTab.WON,
+                    accent = ScColors.WonCoral
+                ) { viewModel.selectTab(MainTab.WON) }
             }
 
             // Search + Filter Field + Sort Bar (or Logs action bar)
@@ -335,6 +339,20 @@ fun SkinClubAppScreen(
                         modifier = Modifier.weight(1f)
                     )
                 }
+
+                // History only: the one-time search of each creator site for its old giveaways.
+                if (state.activeTab == MainTab.HISTORY) {
+                    val pending = state.oldGiveawaySites
+                    ActionButton(
+                        label = if (pending == 0) "OLD GIVEAWAYS: ALL FOUND"
+                                else "FIND OLD GIVEAWAYS ($pending SITE${if (pending == 1) "" else "S"})",
+                        primary = false,
+                        enabled = pending > 0 && !state.scanning,
+                        accentBorder = ScColors.Gold,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = { viewModel.findOldGiveaways() }
+                    )
+                }
             }
 
             // Main Card Container with PC neon pink-to-violet gradient frame & scan strip
@@ -342,13 +360,7 @@ fun SkinClubAppScreen(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .border(
-                        width = 1.dp,
-                        brush = Brush.linearGradient(listOf(ScColors.Hot.copy(alpha = 0.8f), ScColors.Violet.copy(alpha = 0.8f))),
-                        shape = RoundedCornerShape(10.dp)
-                    )
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(ScColors.Surface.copy(alpha = 0.72f))
+                    .clip(RoundedCornerShape(14.dp))
             ) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     ScanStripBar(active = state.scanning || state.syncing)
@@ -376,14 +388,15 @@ fun SkinClubAppScreen(
                         val onOpenUrlCb = remember(viewModel) { { url: String -> viewModel.openUrl(url) } }
                         val onCopyUrlCb = remember(viewModel) { { url: String -> viewModel.copyText(url, "LINK COPIED") } }
                         val onCopyPromoCb = remember(viewModel) { { code: String -> viewModel.copyText(code, "CODE COPIED") } }
+                        val onCopyPrizeCb = remember(viewModel) { { skin: String -> viewModel.copyText(skin, "SKIN COPIED") } }
                         val onToggleJoinCb = remember(viewModel) { { item: com.smokianlord.skinclubgwfinder.model.GiveawayItem -> viewModel.toggleJoin(item) } }
                         val isQuiz = state.activeTab == MainTab.QUIZZES
                         val isJoined = state.activeTab == MainTab.JOINED
-                        val isHistory = state.activeTab == MainTab.HISTORY
+                        val isHistory = state.activeTab == MainTab.HISTORY || state.activeTab == MainTab.WON
                         LazyColumn(
                             modifier = Modifier.fillMaxSize(),
-                            contentPadding = PaddingValues(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                            contentPadding = PaddingValues(vertical = 6.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
                             items(
                                 items = state.items,
@@ -399,6 +412,7 @@ fun SkinClubAppScreen(
                                     onOpenUrl = onOpenUrlCb,
                                     onCopyUrl = onCopyUrlCb,
                                     onCopyPromo = onCopyPromoCb,
+                                    onCopyPrize = onCopyPrizeCb,
                                     onToggleJoin = onToggleJoinCb
                                 )
                             }
@@ -594,19 +608,20 @@ private fun ActionButton(
     enabled: Boolean,
     modifier: Modifier = Modifier,
     accentBorder: Color? = null,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     val shape = chamferShape(7.dp)
     val bgBrush = when {
-        !enabled -> Brush.verticalGradient(listOf(ScColors.Surface2.copy(alpha = 0.6f), ScColors.Surface.copy(alpha = 0.6f)))
+        !enabled -> SolidColor(ScColors.Surface2.copy(alpha = 0.5f))
         primary -> Brush.horizontalGradient(listOf(ScColors.Pink, ScColors.Hot))
-        else -> Brush.verticalGradient(listOf(ScColors.Surface3, ScColors.Surface))
+        else -> SolidColor(ScColors.Surface2.copy(alpha = 0.85f))
     }
     val borderColor = when {
-        !enabled -> ScColors.Line
-        primary -> Color(0xFFFF8CDC)
-        accentBorder != null -> accentBorder.copy(alpha = 0.8f)
-        else -> ScColors.LineStrong
+        !enabled -> ScColors.Line.copy(alpha = 0.6f)
+        primary -> Color.Transparent
+        accentBorder != null -> accentBorder.copy(alpha = 0.6f)
+        else -> ScColors.Line
     }
     Box(
         modifier = modifier
@@ -614,7 +629,7 @@ private fun ActionButton(
             .background(bgBrush)
             .border(1.dp, borderColor, shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 7.dp),
+            .padding(horizontal = if (compact) 10.dp else 12.dp, vertical = if (compact) 8.dp else 10.dp),
         contentAlignment = Alignment.Center
     ) {
         Text(
@@ -631,10 +646,10 @@ private fun ActionButton(
 @Composable
 private fun StatsGrid(state: MainUiState, onSelectTab: (MainTab) -> Unit) {
     val stats = state.stats
-    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+    // One compact row of four figures.
+    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             StatTile(
-                label = "ACTIVE GIVEAWAYS",
+                label = "ACTIVE",
                 value = stats.activeCount.toString(),
                 subtitle = stats.activeSubtitle,
                 accent = ScColors.Lime,
@@ -643,7 +658,7 @@ private fun StatsGrid(state: MainUiState, onSelectTab: (MainTab) -> Unit) {
                 onClick = { onSelectTab(MainTab.CREATOR) }
             )
             StatTile(
-                label = "ENDING IN 48H",
+                label = "ENDING",
                 value = stats.endingCount.toString(),
                 subtitle = stats.endingSubtitle,
                 accent = ScColors.Hot,
@@ -651,8 +666,6 @@ private fun StatsGrid(state: MainUiState, onSelectTab: (MainTab) -> Unit) {
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectTab(MainTab.CREATOR) }
             )
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(5.dp)) {
             StatTile(
                 label = "JOINED",
                 value = stats.joinedCount.toString(),
@@ -663,7 +676,7 @@ private fun StatsGrid(state: MainUiState, onSelectTab: (MainTab) -> Unit) {
                 onClick = { onSelectTab(MainTab.JOINED) }
             )
             StatTile(
-                label = "CHEAPEST ENTRY",
+                label = "CHEAPEST",
                 value = stats.cheapestValue,
                 subtitle = stats.cheapestSubtitle,
                 accent = ScColors.Gold,
@@ -671,7 +684,6 @@ private fun StatsGrid(state: MainUiState, onSelectTab: (MainTab) -> Unit) {
                 modifier = Modifier.weight(1f),
                 onClick = { onSelectTab(MainTab.CREATOR) }
             )
-        }
     }
 }
 
@@ -685,40 +697,23 @@ private fun StatTile(
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    val shape = chamferShape(8.dp)
-    Row(
+    // A small figure card: the number, and its label under an accent dot. The longer detail
+    // line and icon are left out to keep the top of the screen calm.
+    val shape = RoundedCornerShape(12.dp)
+    Column(
         modifier = modifier
             .clip(shape)
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        ScColors.mix(ScColors.Surface2, accent, 0.14f),
-                        ScColors.Surface
-                    )
-                )
-            )
-            .border(1.dp, ScColors.mix(ScColors.Line, accent, 0.35f), shape)
+            .background(ScColors.Surface.copy(alpha = 0.85f))
+            .border(1.dp, ScColors.Line.copy(alpha = 0.7f), shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, color = ScColors.Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            Text(value, color = ScColors.Text, fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
-            Text(
-                text = subtitle,
-                color = ScColors.mix(accent, ScColors.TextSoft, 0.45f),
-                fontSize = 9.5.sp,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+        Text(value, color = ScColors.Text, fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(accent))
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(label, color = ScColors.Muted, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        Spacer(modifier = Modifier.width(4.dp))
-        Image(
-            painter = painterResource(id = iconRes),
-            contentDescription = null,
-            modifier = Modifier.size(21.dp)
-        )
     }
 }
 
@@ -732,13 +727,10 @@ private fun TabChip(
     compact: Boolean = false,
     onClick: () -> Unit
 ) {
-    val shape = chamferShape(7.dp)
-    val bg = if (selected) {
-        Brush.verticalGradient(listOf(ScColors.mix(ScColors.Surface2, accent, 0.42f), ScColors.mix(ScColors.Surface, accent, 0.20f)))
-    } else {
-        Brush.verticalGradient(listOf(ScColors.Surface3, ScColors.Surface))
-    }
-    val border = if (selected) accent else ScColors.LineStrong
+    // A pill: tinted with the tab's color when selected, quiet otherwise.
+    val shape = RoundedCornerShape(50)
+    val bg = SolidColor(if (selected) accent.copy(alpha = 0.22f) else ScColors.Surface.copy(alpha = 0.7f))
+    val border = if (selected) accent.copy(alpha = 0.9f) else ScColors.Line.copy(alpha = 0.7f)
     Row(
         modifier = modifier
             .clip(shape)
@@ -746,8 +738,8 @@ private fun TabChip(
             .border(1.dp, border, shape)
             .clickable(onClick = onClick)
             .padding(
-                horizontal = if (compact) 10.dp else 4.dp,
-                vertical = if (compact) 5.dp else 6.dp
+                horizontal = if (compact) 12.dp else 11.dp,
+                vertical = if (compact) 6.dp else 6.dp
             ),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
@@ -755,23 +747,22 @@ private fun TabChip(
         Text(
             text = label,
             color = if (selected) Color.White else ScColors.TextSoft,
-            fontSize = if (compact) 10.sp else 9.5.sp,
+            fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
             softWrap = false,
             maxLines = 1
         )
         if (badge != null) {
-            Spacer(modifier = Modifier.width(3.dp))
+            Spacer(modifier = Modifier.width(6.dp))
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(4.dp))
-                    .background(ScColors.LogsBg.copy(alpha = 0.85f))
-                    .border(1.dp, accent.copy(alpha = 0.5f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 4.dp, vertical = 1.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(if (selected) accent else ScColors.Surface3)
+                    .padding(horizontal = 6.dp, vertical = 1.dp)
             ) {
                 Text(
                     text = badge,
-                    color = accent,
+                    color = if (selected) ScColors.Bg else ScColors.TextSoft,
                     fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
                     softWrap = false,
@@ -983,6 +974,7 @@ private fun EmptyStateView(state: MainUiState) {
         state.activeTab == MainTab.QUIZZES -> "NO QUIZZES LOADED YET"
         state.activeTab == MainTab.JOINED -> "NOTHING JOINED YET"
         state.activeTab == MainTab.HISTORY -> "NO HISTORY YET"
+        state.activeTab == MainTab.WON -> if (state.settings.steamIdentity.isBlank()) "SET YOUR STEAM ACCOUNT" else "NO WINS FOUND YET"
         else -> "NO CREATOR GIVEAWAYS"
     }
     val detail = when {
@@ -990,11 +982,16 @@ private fun EmptyStateView(state: MainUiState) {
         state.activeTab == MainTab.QUIZZES -> "Tap Refresh or Sync to load quizzes."
         state.activeTab == MainTab.JOINED -> "Use the + button on a giveaway to save it here."
         state.activeTab == MainTab.HISTORY -> "Ended giveaways are kept here automatically."
+        state.activeTab == MainTab.WON -> if (state.settings.steamIdentity.isBlank())
+            "Add your Steam profile link or name in Settings, then tap Refresh."
+        else
+            "Ended giveaways' winners lists are checked for your Steam account on every Refresh."
         else -> "Tap Sync to pull your PC data over USB, or Refresh / Deep Search online."
     }
     val iconRes = when {
         hasSearch -> R.drawable.icon_magnifier
         state.activeTab == MainTab.HISTORY -> R.drawable.icon_hourglass
+        state.activeTab == MainTab.WON -> R.drawable.icon_trophy
         state.activeTab == MainTab.JOINED -> R.drawable.icon_check
         else -> R.drawable.icon_package
     }

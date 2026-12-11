@@ -67,6 +67,7 @@ fun GiveawayCard(
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onCopyPromo: (String) -> Unit,
+    onCopyPrize: (String) -> Unit = {},
     onToggleJoin: (GiveawayItem) -> Unit
 ) {
     val ended = item.status.equals("ended", ignoreCase = true)
@@ -94,9 +95,9 @@ fun GiveawayCard(
         modifier = Modifier
             .fillMaxWidth()
             .background(CardBgColor, CardShape)
-            .border(1.dp, ScColors.Line, CardShape)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, ScColors.Line.copy(alpha = 0.6f), CardShape)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
         // Top Row: Avatar + Creator/Quiz + Deadline badge + Join/Remove button
         Row(
@@ -133,7 +134,8 @@ fun GiveawayCard(
                 DeadlineSubtitle(item = item, isQuizView = isQuizView, isJoinedView = isJoinedView, isHistoryView = isHistoryView)
             }
 
-            if (!isQuizView) {
+            // No join button on a giveaway that is already over (unless it was joined: then it can be removed).
+            if (!isQuizView && !(ended && !item.joined && !isJoinedView)) {
                 Spacer(modifier = Modifier.width(8.dp))
                 val removeIcon = isJoinedView || item.joined
                 val actionTone = if (removeIcon) ScColors.Danger else ScColors.Lime
@@ -173,8 +175,7 @@ fun GiveawayCard(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(LinkRowBgColor, LinkRowShape)
-                .border(1.dp, LinkRowBorderColor, LinkRowShape)
-                .padding(horizontal = 10.dp, vertical = 7.dp),
+                .padding(horizontal = 12.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             Text(
@@ -189,6 +190,35 @@ fun GiveawayCard(
             )
             Spacer(modifier = Modifier.width(8.dp))
             CopyButton(onClick = { onCopyUrl(item.url) })
+        }
+
+        // Your prize, when this giveaway's winners list includes your Steam account.
+        if (!item.wonPrize.isNullOrEmpty()) {
+            val wonPrize = item.wonPrize
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onCopyPrize(wonPrize) },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Image(
+                    painter = painterResource(id = R.drawable.icon_trophy),
+                    contentDescription = null,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+                Text(
+                    text = "You won: $wonPrize",
+                    color = ScColors.WonCoral,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.Bold,
+                    // The whole skin name, wrapping as needed: a cut-off name is no use for finding it.
+                    modifier = Modifier.weight(1f)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                // Copies the skin name, like the link and promocode copy buttons.
+                CopyButton(onClick = { onCopyPrize(wonPrize) })
+            }
         }
 
         // Metrics Row: Prize Pool + Min Deposit + Tickets/People
@@ -267,7 +297,7 @@ fun GiveawayCard(
             if (promo != "-") {
                 val chipShape = chamferShape(7.dp)
                 val edge = remember(ended) {
-                    if (ended) ScColors.LineStrong else ScColors.mix(ScColors.LineStrong, ScColors.Cyan, 0.55f)
+                    if (ended) ScColors.Line else ScColors.mix(ScColors.Line, ScColors.Cyan, 0.35f)
                 }
                 Row(
                     modifier = Modifier
@@ -276,7 +306,7 @@ fun GiveawayCard(
                         .background(PromoRowBgColor)
                         .border(1.dp, edge, chipShape)
                         .clickable { onCopyPromo(promo) }
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 12.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(

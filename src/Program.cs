@@ -6,9 +6,9 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("SkinClub GW Finder")]
 [assembly: AssemblyProduct("SkinClub GW Finder")]
 [assembly: AssemblyDescription("SkinClub creator giveaway monitor")]
-[assembly: AssemblyVersion("2.4.1.0")]
-[assembly: AssemblyFileVersion("2.4.1.0")]
-[assembly: AssemblyInformationalVersion("2.4.1")]
+[assembly: AssemblyVersion("2.5.0.0")]
+[assembly: AssemblyFileVersion("2.5.0.0")]
+[assembly: AssemblyInformationalVersion("2.5.0")]
 
 namespace SkinClubGiveawayDesktop
 {
@@ -27,11 +27,41 @@ namespace SkinClubGiveawayDesktop
         [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode)]
         private static extern int SetCurrentProcessExplicitAppUserModelID(string appId);
 
+        public const string NotificationDisplayName = "SkinClub GW Finder";
+
+        // Windows labels notifications (and lists the app under Settings > Notifications) by the
+        // display name registered for the app's taskbar identity. With none registered it shows the raw
+        // identity, "Smokianlord.SkinClubGWFinder". This per-user key needs no admin rights.
+        internal static void RegisterNotificationIdentity()
+        {
+            try
+            {
+                string iconPath = System.IO.Path.Combine(DataStore.DataDir, "notification-icon.png");
+                if (!System.IO.File.Exists(iconPath))
+                {
+                    System.IO.Directory.CreateDirectory(DataStore.DataDir);
+                    // Not disposed: AppIconSized can hand back the shared app icon.
+                    System.Drawing.Icon icon = Ui.AppIconSized(256);
+                    using (System.Drawing.Bitmap bmp = icon.ToBitmap())
+                        bmp.Save(iconPath, System.Drawing.Imaging.ImageFormat.Png);
+                }
+                using (Microsoft.Win32.RegistryKey key = Microsoft.Win32.Registry.CurrentUser.CreateSubKey(
+                    @"Software\Classes\AppUserModelId\" + AppUserModelId))
+                {
+                    if (key == null) return;
+                    key.SetValue("DisplayName", NotificationDisplayName);
+                    key.SetValue("IconUri", iconPath);
+                }
+            }
+            catch (Exception ex) { Diag.Swallow("Registering the notification name", ex); }
+        }
+
         [STAThread]
         static void Main()
         {
             try { SetCurrentProcessExplicitAppUserModelID(AppUserModelId); }
             catch (Exception ex) { Diag.Swallow("Setting the taskbar identity", ex); }
+            RegisterNotificationIdentity();
             // Only one copy may run: two copies would write data.json and launch browsers at the
             // same time. A second launch just asks the running copy to come to the front.
             bool firstInstance;

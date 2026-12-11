@@ -6,19 +6,20 @@ namespace SkinClubGiveawayDesktop
 {
     // Edits the options a user may want to change. The browser used for page details is chosen
     // automatically (Edge first), and new creators are found by Deep Search, so neither is set here.
+    // History keeps every giveaway, so it has no size limit to set either.
     public class SettingsForm : ThemedForm
     {
         protected override bool HeroArt { get { return false; } }
         private readonly NumericUpDown refreshMinutes = MakeNumber(1, 1440);
         private readonly NumericUpDown deepSearchMinutes = MakeNumber(0, 1440);
-        private readonly NumericUpDown historyLimit = MakeNumber(5, 500);
         private readonly CheckBox notifications = new CheckBox();
         private readonly CheckBox latestOnly = new CheckBox();
+        private readonly TextField steamField = new TextField(false);
 
         public SettingsForm()
         {
             Text = "Settings";
-            ClientSize = new Size(560, 392);
+            ClientSize = new Size(560, 404);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Segoe UI", 9F);
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -47,15 +48,10 @@ namespace SkinClubGiveawayDesktop
             deepSearchMinutes.SetBounds(28, 160, 120, 28);
             Controls.Add(deepSearchMinutes);
 
-            Controls.Add(MakeLabel("HISTORY: ENDED GIVEAWAYS TO KEEP", 204));
-            historyLimit.Value = s.HistoryLimit;
-            historyLimit.SetBounds(28, 226, 120, 28);
-            Controls.Add(historyLimit);
-
             notifications.Text = "Show a Windows notification when a new giveaway appears or one ends today";
             notifications.Checked = s.Notifications;
             notifications.AutoSize = true;
-            notifications.Location = new Point(28, 272);
+            notifications.Location = new Point(28, 206);
             notifications.ForeColor = Ui.Text;
             notifications.BackColor = Color.Transparent;
             Controls.Add(notifications);
@@ -63,16 +59,23 @@ namespace SkinClubGiveawayDesktop
             latestOnly.Text = "History shows only each creator's latest giveaway (older ones stay saved)";
             latestOnly.Checked = s.HistoryLatestOnly;
             latestOnly.AutoSize = true;
-            latestOnly.Location = new Point(28, 296);
+            latestOnly.Location = new Point(28, 230);
             latestOnly.ForeColor = Ui.Text;
             latestOnly.BackColor = Color.Transparent;
             Controls.Add(latestOnly);
 
+            // Your Steam account, so ended giveaways' winners lists can be checked for your prizes.
+            Controls.Add(MakeLabel("YOUR STEAM PROFILE LINK OR NAME (LISTS YOUR PRIZES IN THE WON TAB)", 270));
+            steamField.SetBounds(28, 292, 504, 38);
+            steamField.Placeholder = "steamcommunity.com/profiles/7656... or your Steam name";
+            steamField.Input.Text = s.SteamIdentity ?? "";
+            Controls.Add(steamField);
+
             UiButton cancel = UiButton.Create("Cancel", UiButtonKind.Ghost, 96);
-            cancel.Location = new Point(28 + 504 - 96 - 12 - 96, 340);
+            cancel.Location = new Point(28 + 504 - 96 - 12 - 96, 352);
             cancel.DialogResult = DialogResult.Cancel;
             UiButton save = UiButton.Create("Save", UiButtonKind.Primary, 96);
-            save.Location = new Point(28 + 504 - 96, 340);
+            save.Location = new Point(28 + 504 - 96, 352);
             save.DialogResult = DialogResult.OK;
             Controls.Add(cancel);
             Controls.Add(save);
@@ -86,9 +89,9 @@ namespace SkinClubGiveawayDesktop
             AppSettings s = AppSettings.Current;
             s.RefreshMinutes = (int)refreshMinutes.Value;
             s.AutoDeepSearchMinutes = (int)deepSearchMinutes.Value;
-            s.HistoryLimit = (int)historyLimit.Value;
             s.Notifications = notifications.Checked;
             s.HistoryLatestOnly = latestOnly.Checked;
+            s.SteamIdentity = steamField.Input.Text;
             s.Save();
         }
 

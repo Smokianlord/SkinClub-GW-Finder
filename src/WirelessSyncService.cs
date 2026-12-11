@@ -43,6 +43,7 @@ namespace SkinClubGiveawayDesktop
     public sealed class WirelessSyncService : IDisposable
     {
         public const int DefaultPort = 47821;
+        private static readonly string AppVersion = typeof(WirelessSyncService).Assembly.GetName().Version.ToString(3);
 
         public static string BaseDataDir { get { return DataStore.DataDir; } }
         public static string ProfilesFile { get { return Path.Combine(BaseDataDir, "sync-profiles.json"); } }
@@ -402,6 +403,9 @@ namespace SkinClubGiveawayDesktop
             {
                 client.ReceiveTimeout = 15000;
                 client.SendTimeout = 15000;
+                // A phone on a USB cable reaches the PC through adb reverse, which arrives on loopback.
+                IPEndPoint remote = client.Client.RemoteEndPoint as IPEndPoint;
+                bool fromLoopback = remote != null && IPAddress.IsLoopback(remote.Address);
                 NetworkStream stream = client.GetStream();
                 string method, path, body;
                 Dictionary<string, string> headers;
@@ -420,14 +424,12 @@ namespace SkinClubGiveawayDesktop
                             { "userName", ActiveProfile.DisplayName },
                             { "deviceId", Config.DeviceId },
                             { "pcRunning", true },
-                            { "version", "2.4.1" }
+                            { "version", AppVersion }
                         };
                         await WriteJsonResponseAsync(stream, 200, MakeSerializer().Serialize(ping));
                     }
-                    else if (method == "GET" && path == "/qr")
-                    {
-                        await WriteJsonResponseAsync(stream, 200, BuildQrPayloadJson());
-                    }
+                    // There is deliberately no endpoint that returns the QR payload: it holds the pairing
+                    // token, and anyone on the same Wi-Fi could have read it and then synced.
                     else if (method == "GET" && path == "/download")
                     {
                         string apk = ResolveApkPath();
@@ -461,24 +463,21 @@ namespace SkinClubGiveawayDesktop
                         string reqToken = headers.ContainsKey("x-sync-token") ? headers["x-sync-token"] : AsStr(payload, "Token");
                         string reqUserId = AsStr(payload, "UserId");
                         string reqUserName = AsStr(payload, "UserName");
-                        bool isLegacyV1 = string.IsNullOrWhiteSpace(reqUserId) && string.IsNullOrWhiteSpace(reqToken);
+                        bool tokenOk = !string.IsNullOrEmpty(reqToken) && string.Equals(reqToken, Config.PairToken, StringComparison.Ordinal);
 
-                        if (isLegacyV1)
+                        // Over Wi-Fi the QR pairing token is always required. Only a phone on a USB cable
+                        // (loopback) may sync without one, and only while that option is switched on.
+                        if (!tokenOk && !(fromLoopback && AllowLegacyFirstMigration))
                         {
-                            if (!AllowLegacyFirstMigration)
-                            {
-                                await WriteJsonResponseAsync(stream, 403, "{\"ok\":false,\"error\":\"QR token required. Scan the QR code inside SkinClub GW Finder.\"}");
-                                return;
-                            }
-                            reqUserId = ActiveProfile.UserId;
-                        }
-                        else if (!string.Equals(reqToken, Config.PairToken, StringComparison.Ordinal))
-                        {
-                            await WriteJsonResponseAsync(stream, 403, "{\"ok\":false,\"error\":\"Invalid QR pairing token. Re-scan the QR code in PC SkinClub GW Finder.\"}");
+                            string why = string.IsNullOrEmpty(reqToken)
+                                ? "QR pairing required. Scan the QR code in SkinClub GW Finder on the PC."
+                                : "Invalid QR pairing token. Re-scan the QR code in SkinClub GW Finder on the PC.";
+                            await WriteJsonResponseAsync(stream, 403, MakeSerializer().Serialize(new Dictionary<string, object> { { "ok", false }, { "error", why } }));
                             return;
                         }
+                        if (string.IsNullOrWhiteSpace(reqUserId)) reqUserId = ActiveProfile.UserId;
 
-                        string respJson = ProcessSyncPayload(reqUserId, reqUserName, payload, isLegacyV1 ? "Legacy Wi-Fi Sync" : "QR Wi-Fi Sync", true);
+                        string respJson = ProcessSyncPayload(reqUserId, reqUserName, payload, tokenOk ? "QR Wi-Fi Sync" : "USB Sync", true);
                         await WriteJsonResponseAsync(stream, 200, respJson);
                     }
                     else
@@ -501,7 +500,7 @@ namespace SkinClubGiveawayDesktop
         private static string BuildDownloadHtml(bool hasApk)
         {
             string body = hasApk
-                ? "<h2>SkinClub GW Finder Mobile v2.4.1</h2><p>Updates in place and keeps all existing phone data.</p><p><a href=\"/app.apk\" style=\"display:inline-block;padding:16px 28px;background:#FF005E;color:#fff;text-decoration:none;font-weight:bold;border-radius:10px;\">Download APK</a></p>"
+                ? "<h2>SkinClub GW Finder Mobile v" + AppVersion + "</h2><p>Updates in place and keeps all existing phone data.</p><p><a href=\"/app.apk\" style=\"display:inline-block;padding:16px 28px;background:#FF005E;color:#fff;text-decoration:none;font-weight:bold;border-radius:10px;\">Download APK</a></p>"
                 : "<h2>APK File Not Found</h2><p>Rebuild mobile APK or place SkinClubGWFinder-Mobile.apk next to SkinClubGWFinder.exe.</p>";
             return "<!doctype html><html><head><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"></head>" +
                    "<body style=\"background:#121026;color:#F7F6FF;font-family:sans-serif;text-align:center;padding:40px;\">" + body + "</body></html>";
@@ -709,11 +708,14 @@ namespace SkinClubGiveawayDesktop
                     if (!tokenMatch && !userMatch) return false;
 
                     Log("Discovered phone at " + ip + ":" + DefaultPort + " (" + AsStr(ping, "model") + ")");
+                    // The phone only hands over its list (and accepts ours) with the PC's pairing token.
+                    wc.Headers["X-Sync-Token"] = Config.PairToken;
                     string exportJson = await wc.DownloadStringTaskAsync("http://" + ip + ":" + DefaultPort + "/export");
                     Dictionary<string, object> mobPayload = DeserializeDict(exportJson);
                     string targetUserId = !string.IsNullOrEmpty(mobUserId) ? mobUserId : profile.UserId;
                     string mergedRespJson = ProcessSyncPayload(targetUserId, AsStr(ping, "userName"), mobPayload, "Wi-Fi Outbound Sync", true);
                     wc.Headers[HttpRequestHeader.ContentType] = "application/json; charset=utf-8";
+                    wc.Headers["X-Sync-Token"] = Config.PairToken;
                     await wc.UploadStringTaskAsync("http://" + ip + ":" + DefaultPort + "/apply", "POST", mergedRespJson);
                     return true;
                 }
@@ -825,8 +827,29 @@ namespace SkinClubGiveawayDesktop
                 { "Items", new List<object>() },
                 { "Quizzes", new List<object>() },
                 { "LastScan", null },
-                { "LastDeepScan", null }
+                { "LastDeepScan", null },
+                { "ArchivedHosts", new List<object>() }
             };
+        }
+
+        // The creator sites whose old giveaways were already searched ("Find old giveaways"). Sync joins
+        // both sides' lists: a site done on either device is done, and the list is never dropped.
+        private static List<object> ArchivedHostsOf(params Dictionary<string, object>[] sources)
+        {
+            List<object> hosts = new List<object>();
+            HashSet<string> seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Dictionary<string, object> d in sources)
+            {
+                if (d == null || !d.ContainsKey("ArchivedHosts")) continue;
+                System.Collections.IEnumerable list = d["ArchivedHosts"] as System.Collections.IEnumerable;
+                if (list == null || d["ArchivedHosts"] is string) continue;
+                foreach (object o in list)
+                {
+                    string h = (Convert.ToString(o, CultureInfo.InvariantCulture) ?? "").Trim();
+                    if (h.Length > 0 && seen.Add(h)) hosts.Add(h);
+                }
+            }
+            return hosts;
         }
 
         public static string GiveawayKey(string url)
@@ -884,7 +907,8 @@ namespace SkinClubGiveawayDesktop
             Dictionary<string, object> item = new Dictionary<string, object>();
             string[] fields = {
                 "Creator","Url","Status","Ticket","PromoCode","MinimumDeposit","PrizePool",
-                "Deadline","LastChecked","Source","Error","Joined","JoinedAt","HistorySince","RenderedAt","EndsAt"
+                "Deadline","LastChecked","Source","Error","Joined","JoinedAt","HistorySince","RenderedAt","EndsAt",
+                "WonPrize","ResultsCheckedAt","WinIdentity"
             };
             foreach (string f in fields) item[f] = (raw != null && raw.ContainsKey(f)) ? raw[f] : null;
             if (item["Joined"] == null) item["Joined"] = false;
@@ -907,7 +931,8 @@ namespace SkinClubGiveawayDesktop
                 { "Items", cleanItems },
                 { "Quizzes", cleanQuizzes },
                 { "LastScan", AsStr(data, "LastScan") },
-                { "LastDeepScan", AsStr(data, "LastDeepScan") }
+                { "LastDeepScan", AsStr(data, "LastDeepScan") },
+                { "ArchivedHosts", ArchivedHostsOf(data) }
             };
         }
 
@@ -936,7 +961,8 @@ namespace SkinClubGiveawayDesktop
                 { "Items", taggedItems },
                 { "Quizzes", taggedQuizzes },
                 { "LastScan", AsStr(data, "LastScan") },
-                { "LastDeepScan", AsStr(data, "LastDeepScan") }
+                { "LastDeepScan", AsStr(data, "LastDeepScan") },
+                { "ArchivedHosts", ArchivedHostsOf(data) }
             };
         }
 
@@ -969,6 +995,44 @@ namespace SkinClubGiveawayDesktop
                 if (aObj == null || (bt.HasValue && (!at.HasValue || bt.Value > at.Value))) res[kv.Key] = bObj;
             }
             return res;
+        }
+
+        // The newer check normally wins, but the same rules as a scan apply: a check that could not
+        // classify the page ("unknown") never hides a known status, and an ended giveaway is only reopened
+        // by a real future deadline. Without this, one device's failed or partial check undid the other's.
+        internal static void ApplyStatusGuards(Dictionary<string, object> outItem, Dictionary<string, object> other)
+        {
+            string status = AsStr(outItem, "Status") ?? "unknown";
+            string otherStatus = AsStr(other, "Status") ?? "unknown";
+            bool otherKnown = otherStatus == "active" || otherStatus == "ended";
+            bool keepOther = (status == "unknown" && otherKnown) ||
+                (status == "active" && otherStatus == "ended" && !HasFutureDeadline(AsStr(outItem, "Deadline")));
+            if (!keepOther) return;
+            outItem["Status"] = otherStatus;
+            outItem["Deadline"] = HasValue(other["Deadline"]) ? other["Deadline"] : outItem["Deadline"];
+            outItem["HistorySince"] = other["HistorySince"] ?? outItem["HistorySince"];
+        }
+
+        // Win results: the side that read the winners list for the same Steam identity most recently wins.
+        internal static void ApplyWinResult(Dictionary<string, object> outItem, Dictionary<string, object> other)
+        {
+            DateTime? mine = ParseUtc(AsStr(outItem, "ResultsCheckedAt"));
+            DateTime? theirs = ParseUtc(AsStr(other, "ResultsCheckedAt"));
+            bool otherHasWin = !string.IsNullOrWhiteSpace(AsStr(other, "WonPrize"));
+            bool takeOther = theirs.HasValue && (!mine.HasValue || theirs.Value > mine.Value ||
+                (theirs.Value == mine.Value && otherHasWin && string.IsNullOrWhiteSpace(AsStr(outItem, "WonPrize"))));
+            if (!takeOther && (mine.HasValue || !otherHasWin)) return;
+            outItem["WonPrize"] = other["WonPrize"];
+            outItem["ResultsCheckedAt"] = other["ResultsCheckedAt"];
+            outItem["WinIdentity"] = other["WinIdentity"];
+        }
+
+        private static bool HasFutureDeadline(string deadline)
+        {
+            DateTime when;
+            return !string.IsNullOrWhiteSpace(deadline) &&
+                DateTime.TryParse(deadline, CultureInfo.InvariantCulture, DateTimeStyles.AllowWhiteSpaces, out when) &&
+                when.Date >= DateTime.Now.Date;
         }
 
         private static DictMergeResult MergeDicts(
@@ -1031,6 +1095,8 @@ namespace SkinClubGiveawayDesktop
                 if (string.IsNullOrWhiteSpace(AsStr(outItem, "Creator"))) outItem["Creator"] = secondary["Creator"];
                 if (string.IsNullOrWhiteSpace(AsStr(outItem, "HistorySince")) && secondary["HistorySince"] != null) outItem["HistorySince"] = secondary["HistorySince"];
                 if (string.IsNullOrWhiteSpace(AsStr(outItem, "RenderedAt")) && secondary["RenderedAt"] != null) outItem["RenderedAt"] = secondary["RenderedAt"];
+                ApplyStatusGuards(outItem, secondary);
+                ApplyWinResult(outItem, secondary);
 
                 Dictionary<string, object> pe = (pcEdits != null && pcEdits.ContainsKey(k)) ? pcEdits[k] as Dictionary<string, object> : null;
                 Dictionary<string, object> me = (mobileEdits != null && mobileEdits.ContainsKey(k)) ? mobileEdits[k] as Dictionary<string, object> : null;
@@ -1094,8 +1160,10 @@ namespace SkinClubGiveawayDesktop
                 { "Items", mergedItems },
                 { "Quizzes", mergedQuizzes },
                 { "LastScan", (mScan.HasValue && (!pScan.HasValue || mScan.Value > pScan.Value)) ? AsStr(mobileData, "LastScan") : AsStr(pcData, "LastScan") },
-                { "LastDeepScan", (mDeep.HasValue && (!pDeep.HasValue || mDeep.Value > pDeep.Value)) ? AsStr(mobileData, "LastDeepScan") : AsStr(pcData, "LastDeepScan") }
+                { "LastDeepScan", (mDeep.HasValue && (!pDeep.HasValue || mDeep.Value > pDeep.Value)) ? AsStr(mobileData, "LastDeepScan") : AsStr(pcData, "LastDeepScan") },
+                { "ArchivedHosts", ArchivedHostsOf(pcData, mobileData) }
             };
+            if (((List<object>)dataOut["ArchivedHosts"]).Count != ArchivedHostsOf(pcData).Count) pcChanged = true;
 
             return new DictMergeResult { Data = dataOut, Edits = mergedEdits, PcChanged = pcChanged, AddedFromMobile = added, UpdatedCount = updated };
         }

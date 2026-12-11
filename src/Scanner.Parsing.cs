@@ -236,6 +236,16 @@ namespace SkinClubGiveawayDesktop
                 if (converted != "-") return converted;
             }
 
+            // Any language: a known countdown label alone on a line, its value on the next.
+            foreach (Match label in DeadlineNextLineRegex.Matches(text))
+            {
+                string raw = Regex.Replace(label.Groups[1].Value ?? "", @"\s+", " ").Trim().Trim(' ', ':', '|');
+                if (raw == "" || raw == "-") continue;
+                if (ExactEndedValueRegex.IsMatch(raw)) return "Ended";
+                string converted = DeadlineAsDate(raw);
+                if (converted != "-") return converted;
+            }
+
             return "-";
         }
 

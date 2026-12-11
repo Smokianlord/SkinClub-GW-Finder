@@ -68,7 +68,9 @@ object SyncMerger {
                 items = mergedItems,
                 quizzes = mergedQuizzes,
                 lastScan = lastScan,
-                lastDeepScan = lastDeepScan
+                lastDeepScan = lastDeepScan,
+                // Sites already searched for old giveaways: done on either device means done; never dropped.
+                archivedHosts = (local.archivedHosts + remote.archivedHosts).distinctBy { it.lowercase(java.util.Locale.ROOT) }
             ),
             addedFromRemote = addedFromRemote,
             updatedCount = updatedCount
@@ -103,19 +105,57 @@ object SyncMerger {
 
         val (joined, joinedAt, joinedUpdatedAt) = resolveJoined(l, r, lEdit, rEdit)
 
+        // The newer check normally wins, but with the same rules as a scan: a check that could not
+        // classify the page ("unknown") never hides a known status, and an ended giveaway is only
+        // reopened by a real future deadline. The desktop's merge applies the same rules.
+        var status = primary.status
+        var finalDeadline = deadline
+        var finalHistorySince = historySince
+        val otherStatus = secondary.status.lowercase()
+        val otherKnown = otherStatus == "active" || otherStatus == "ended"
+        if ((status.equals("unknown", ignoreCase = true) && otherKnown) ||
+            (status.equals("active", ignoreCase = true) && otherStatus == "ended" && !hasFutureDeadline(finalDeadline))
+        ) {
+            status = secondary.status
+            if (GiveawayInfo.hasValue(secondary.deadline)) finalDeadline = secondary.deadline
+            finalHistorySince = secondary.historySince ?: finalHistorySince
+        }
+        val win = pickWin(primary, secondary)
+
         return primary.copy(
             creator = primary.creator.ifBlank { secondary.creator },
+            status = status,
             ticket = ticket,
             promoCode = promo,
             minimumDeposit = minDep,
             prizePool = prize,
-            deadline = deadline,
+            deadline = finalDeadline,
             renderedAt = renderedAt,
-            historySince = historySince,
+            historySince = finalHistorySince,
             joined = joined,
             joinedAt = joinedAt,
-            joinedUpdatedAt = joinedUpdatedAt
+            joinedUpdatedAt = joinedUpdatedAt,
+            wonPrize = win.wonPrize,
+            resultsCheckedAt = win.resultsCheckedAt,
+            winIdentity = win.winIdentity
         )
+    }
+
+    private fun hasFutureDeadline(deadline: String?): Boolean =
+        DateUtils.parseLocalDate(deadline)?.let { !it.isBefore(java.time.LocalDate.now()) } ?: false
+
+    // Win results: the side that read the winners list most recently wins; on a tie, the one with a prize.
+    private fun pickWin(a: GiveawayItem, b: GiveawayItem): GiveawayItem {
+        val ta = DateUtils.parseInstantUtc(a.resultsCheckedAt)
+        val tb = DateUtils.parseInstantUtc(b.resultsCheckedAt)
+        val bHasWin = !b.wonPrize.isNullOrEmpty()
+        val takeB = when {
+            tb != null && (ta == null || tb.isAfter(ta)) -> true
+            tb != null && tb == ta && bHasWin && a.wonPrize.isNullOrEmpty() -> true
+            ta == null && tb == null && bHasWin -> true
+            else -> false
+        }
+        return if (takeB) b else a
     }
 
     private fun resolveJoined(

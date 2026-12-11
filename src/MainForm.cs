@@ -35,6 +35,8 @@ namespace SkinClubGiveawayDesktop
         private QrSyncTabView syncPanel;
         private WirelessSyncService syncService;
         private FlowLayoutPanel logActions;
+        // History tab only: searches each creator site once for its old giveaways.
+        private Button oldGiveawaysButton;
         private readonly System.Windows.Forms.Timer logTimer = new System.Windows.Forms.Timer();
         private long logVersion = -1;
         private Button joinedButton;
@@ -54,6 +56,9 @@ namespace SkinClubGiveawayDesktop
         private bool showingHistory = false;
         private bool showingJoined = false;
         private bool showingQuizzes = false;
+        // The Won tab: giveaways whose winners list includes your Steam account (Settings).
+        private bool showingWon = false;
+        private Button wonButton;
         private Button quizzesButton;
         private bool scanning = false;
         private System.Windows.Forms.Timer autoTimer;
@@ -71,6 +76,8 @@ namespace SkinClubGiveawayDesktop
             { "active", new KeyValuePair<string, bool>("Creator", true) },
             { "joined", new KeyValuePair<string, bool>("Creator", true) },
             { "history", new KeyValuePair<string, bool>("Deadline", false) },
+            // Won: the most recent win on top.
+            { "won", new KeyValuePair<string, bool>("Deadline", false) },
             // Quizzes: live ones first, the one ending soonest on top; closed ones after them.
             { "quizzes", new KeyValuePair<string, bool>("Deadline", true) }
         };
@@ -84,6 +91,8 @@ namespace SkinClubGiveawayDesktop
         private readonly Color TextColor = Ui.Text;
         private readonly Color Muted = Ui.Muted;
         private readonly Color Accent = Ui.Accent;
+        // The Won tab's own color: coral, so it stands apart from History's gold.
+        internal static readonly Color WonColor = Color.FromArgb(255, 106, 61);
         private readonly Color Accent2 = Ui.Cyan;
         private readonly Color Success = Ui.Success;
         private readonly Color Warning = Ui.Warning;
@@ -282,7 +291,7 @@ namespace SkinClubGiveawayDesktop
             if (trayHintShown || tray == null) return;
             trayHintShown = true;
             tray.ShowBalloonTip(6000, "Still running in the tray",
-                "SkinClub GW Finder keeps checking for giveaways. Right-click this icon for Deep Search, Joined giveaways or Exit.", ToolTipIcon.Info);
+                "Searching for giveaways in the background.", ToolTipIcon.Info);
         }
 
         private void ShowJoined()
@@ -333,6 +342,29 @@ namespace SkinClubGiveawayDesktop
             foreach (GiveawayItem i in data.Items)
                 if (!i.Joined && string.Equals(i.Status, "active", StringComparison.OrdinalIgnoreCase) && i.Url != null) keys.Add(i.Url);
             return keys;
+        }
+
+        private HashSet<string> WonKeys()
+        {
+            HashSet<string> keys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (GiveawayItem i in data.Items)
+                if (!string.IsNullOrEmpty(i.WonPrize) && i.Url != null) keys.Add(i.Url);
+            return keys;
+        }
+
+        // A new win is always announced, whoever started the check.
+        private void NotifyWins(HashSet<string> before)
+        {
+            if (tray == null || !AppSettings.Current.Notifications) return;
+            List<GiveawayItem> wins = data.Items.Where(delegate(GiveawayItem i)
+            {
+                return !string.IsNullOrEmpty(i.WonPrize) && i.Url != null && !before.Contains(i.Url);
+            }).ToList();
+            if (wins.Count == 0) return;
+            string text = wins.Count == 1
+                ? wins[0].WonPrize + "  \u00b7  " + wins[0].Creator
+                : string.Join(", ", wins.Take(3).Select(delegate(GiveawayItem i) { return i.Creator; }).ToArray()) + (wins.Count > 3 ? " and more" : "");
+            tray.ShowBalloonTip(10000, wins.Count == 1 ? "You won a prize!" : "You won " + wins.Count + " prizes!", text, ToolTipIcon.Info);
         }
 
         // Only automatic refreshes notify: after a manual action the user is already looking at the result.
@@ -418,14 +450,14 @@ namespace SkinClubGiveawayDesktop
             update(control, EventArgs.Empty);
         }
 
-        private readonly Font cellFont = new Font("Segoe UI", 9.5F);
-        private readonly Font cellFontSmall = new Font("Segoe UI", 8.5F);
-        private readonly Font cellFontTiny = new Font("Segoe UI", 8F);
+        private readonly Font cellFont = new Font("Segoe UI", 10F);
+        private readonly Font cellFontSmall = new Font("Segoe UI", 9.5F);
+        private readonly Font cellFontTiny = new Font("Segoe UI", 8.5F);
         private readonly Font cellBold = Ui.DisplayFont(10F);
-        private readonly Font cellBoldSmall = Ui.DisplayFont(9F);
+        private readonly Font cellBoldSmall = Ui.DisplayFont(9.5F);
         private readonly Font numberFont = Ui.DisplayFont(10.5F);
         private readonly Font monoFont = Ui.MonoFont(10F);
-        private readonly Font monoFontSmall = Ui.MonoFont(9F);
+        private readonly Font monoFontSmall = Ui.MonoFont(9.5F);
 
         // The first font in which the text fits the width (the last one otherwise, with an ellipsis).
         private static Font FitFont(Graphics g, string text, int width, params Font[] fonts)
@@ -434,8 +466,8 @@ namespace SkinClubGiveawayDesktop
                 if (TextRenderer.MeasureText(g, text ?? "", f, new Size(4000, 60), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width <= width) return f;
             return fonts[fonts.Length - 1];
         }
-        private readonly Font smallFont = new Font("Segoe UI", 8.5F);
-        private readonly Font headerFont = Ui.DisplayFont(8.5F);
+        private readonly Font smallFont = new Font("Segoe UI", 9F);
+        private readonly Font headerFont = Ui.DisplayFont(9F);
         private ScanStrip scanStrip;
         private Panel statusDot;
         private Color statusDotColor = Ui.Success;
@@ -452,14 +484,14 @@ namespace SkinClubGiveawayDesktop
             TableLayoutPanel root = new GlassTable();
             root.Dock = DockStyle.Fill;
             root.BackColor = Color.Transparent;
-            root.Padding = new Padding(28, 14, 28, 0);
+            root.Padding = new Padding(32, 14, 32, 0);
             root.ColumnCount = 1;
             root.RowCount = 6;
             root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 70F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 108F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58F));
-            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 112F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 56F));
+            root.RowStyles.Add(new RowStyle(SizeType.Absolute, 60F));
             root.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             root.RowStyles.Add(new RowStyle(SizeType.Absolute, 54F));
             Controls.Add(root);
@@ -526,7 +558,9 @@ namespace SkinClubGiveawayDesktop
             addButton = MakeHeaderButton("Add links", 110, false);
             refreshButton = MakeHeaderButton("Refresh", 98, false);
             deepButton = MakeHeaderButton("Deep Search", 136, true);
-            settingsButton.Margin = syncButton.Margin = addButton.Margin = refreshButton.Margin = deepButton.Margin = new Padding(8, 0, 0, 0);
+            // Two groups with room between them: tools (settings, sync, add links), then the scans.
+            settingsButton.Margin = syncButton.Margin = addButton.Margin = deepButton.Margin = new Padding(12, 0, 0, 0);
+            refreshButton.Margin = new Padding(32, 0, 0, 0);
             actions.Controls.Add(settingsButton);
             actions.Controls.Add(syncButton);
             actions.Controls.Add(addButton);
@@ -541,7 +575,7 @@ namespace SkinClubGiveawayDesktop
             // ---- Stats: what is worth opening right now ----
             TableLayoutPanel stats = new GlassTable();
             stats.Dock = DockStyle.Fill;
-            stats.Margin = new Padding(0, 12, 0, 6);
+            stats.Margin = new Padding(0, 16, 0, 8);
             stats.BackColor = Color.Transparent;
             stats.ColumnCount = 4;
             stats.RowCount = 1;
@@ -560,23 +594,28 @@ namespace SkinClubGiveawayDesktop
             }
             root.Controls.Add(stats, 0, 1);
 
-            // ---- Navigation: tabs on the left, search on the right ----
+            // ---- Navigation: the tabs alone on their row; search sits with the view title below ----
             TableLayoutPanel nav = new GlassTable();
             nav.Dock = DockStyle.Fill;
             nav.Margin = new Padding(0);
             nav.BackColor = Color.Transparent;
-            nav.ColumnCount = 2;
+            nav.ColumnCount = 1;
             nav.RowCount = 1;
             nav.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            nav.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 480F));
             nav.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            // A hairline under the tab bar.
+            nav.Paint += delegate(object sender, PaintEventArgs pe)
+            {
+                using (Pen line = new Pen(Color.FromArgb(120, Ui.Line)))
+                    pe.Graphics.DrawLine(line, 0, nav.Height - 1, nav.Width, nav.Height - 1);
+            };
             root.Controls.Add(nav, 0, 2);
 
             FlowLayoutPanel tabs = new GlassFlow();
             tabs.Dock = DockStyle.Fill;
             tabs.Margin = new Padding(0);
             // Same top as the search box and field picker, which are centred in the 58 px row.
-            tabs.Padding = new Padding(0, 7, 0, 0);
+            tabs.Padding = new Padding(0, 4, 0, 0);
             tabs.WrapContents = false;
             tabs.FlowDirection = FlowDirection.LeftToRight;
             tabs.BackColor = Color.Transparent;
@@ -587,27 +626,31 @@ namespace SkinClubGiveawayDesktop
             quizzesButton = MakeTab("Quizzes");
             joinedButton = MakeTab("Joined");
             historyButton = MakeTab("History");
+            wonButton = MakeTab("Won");
             logsButton = MakeTab("Logs");
             ((UiButton)activeButton).AccentColor = Ui.Lime;
             ((UiButton)quizzesButton).AccentColor = Color.FromArgb(150, 120, 255);
             ((UiButton)joinedButton).AccentColor = Ui.Cyan;
             ((UiButton)historyButton).AccentColor = Ui.Gold;
+            ((UiButton)wonButton).AccentColor = WonColor;
             ((UiButton)logsButton).AccentColor = Ui.Pink;
             tabs.Controls.Add(activeButton);
             tabs.Controls.Add(quizzesButton);
             tabs.Controls.Add(joinedButton);
             tabs.Controls.Add(historyButton);
+            tabs.Controls.Add(wonButton);
             activeButton.Click += delegate { ShowView(false, false, false, false); };
             quizzesButton.Click += delegate { ShowView(true, false, false, false); };
             joinedButton.Click += delegate { ShowView(false, true, false, false); };
             historyButton.Click += delegate { ShowView(false, false, true, false); };
+            wonButton.Click += delegate { ShowWonView(); };
             logsButton.Click += delegate { ShowView(false, false, false, true); };
 
             Panel navTools = new GlassPanel();
             navTools.Dock = DockStyle.Fill;
             navTools.Margin = new Padding(0);
+            navTools.Padding = new Padding(0, 8, 0, 0);
             navTools.BackColor = Color.Transparent;
-            nav.Controls.Add(navTools, 1, 0);
 
             TableLayoutPanel filterPanel = new GlassTable();
             filterPanelRef = filterPanel;
@@ -673,12 +716,22 @@ namespace SkinClubGiveawayDesktop
             context.Dock = DockStyle.Fill;
             context.Margin = new Padding(0);
             context.BackColor = Color.Transparent;
-            context.ColumnCount = 2;
+            context.ColumnCount = 4;
             context.RowCount = 1;
             context.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
             context.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
+            context.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            context.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 470F));
             context.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             root.Controls.Add(context, 0, 3);
+            context.Controls.Add(navTools, 3, 0);
+
+            oldGiveawaysButton = MakeHeaderButton("Find old giveaways", 262, false);
+            oldGiveawaysButton.Anchor = AnchorStyles.Right;
+            oldGiveawaysButton.Margin = new Padding(12, 8, 12, 0);
+            oldGiveawaysButton.Visible = false;
+            oldGiveawaysButton.Click += async delegate { await FindOldGiveawaysAsync(); };
+            context.Controls.Add(oldGiveawaysButton, 2, 0);
 
             viewTitle = new GlassLabel();
             viewTitle.Text = "ACTIVE GIVEAWAYS";
@@ -694,10 +747,10 @@ namespace SkinClubGiveawayDesktop
             viewSubtitle.UseMnemonic = false;
             viewSubtitle.Text = "";
             viewSubtitle.Dock = DockStyle.Fill;
-            viewSubtitle.Margin = new Padding(0);
+            viewSubtitle.Margin = new Padding(0, 0, 16, 0);
             viewSubtitle.BackColor = Color.Transparent;
             viewSubtitle.ForeColor = Muted;
-            viewSubtitle.Font = new Font("Segoe UI", 9F);
+            viewSubtitle.Font = new Font("Segoe UI", 10F);
             viewSubtitle.TextAlign = ContentAlignment.MiddleLeft;
             viewSubtitle.AutoEllipsis = true;
             context.Controls.Add(viewSubtitle, 1, 0);
@@ -712,9 +765,8 @@ namespace SkinClubGiveawayDesktop
             card.Paint += delegate(object sender, PaintEventArgs pe)
             {
                 Rectangle frame = new Rectangle(0, 0, Math.Max(2, card.Width) - 1, Math.Max(2, card.Height) - 1);
-                using (LinearGradientBrush edge = new LinearGradientBrush(new Rectangle(0, 0, Math.Max(2, card.Width), Math.Max(2, card.Height)),
-                    Color.FromArgb(200, Ui.Hot), Color.FromArgb(200, Ui.Violet), 15F))
-                using (Pen pen = new Pen(edge))
+                // A quiet hairline frame, so the table rather than its border draws the eye.
+                using (Pen pen = new Pen(Color.FromArgb(170, Ui.Line)))
                     pe.Graphics.DrawRectangle(pen, frame);
             };
             card.Resize += delegate { card.Invalidate(); };
@@ -822,6 +874,7 @@ namespace SkinClubGiveawayDesktop
             grid.Columns.AddRange(new DataGridViewColumn[] { creator, link, prizePool, ticket, promo, minimumDeposit, deadline, joinedAction });
             grid.CellMouseClick += GridCellMouseClick;
             grid.CellPainting += GridCellPainting;
+            grid.Resize += delegate { FitWonPrizeColumn(); };
             grid.ColumnHeaderMouseClick += GridColumnHeaderMouseClick;
             grid.CellMouseMove += GridCellMouseMove;
             grid.CellMouseLeave += delegate { SetHover(-1, -1, false); };
@@ -832,18 +885,22 @@ namespace SkinClubGiveawayDesktop
                 string heading = filterBox.TextLength > 0 ? (showingQuizzes ? "No matching quizzes" : "No matching giveaways")
                     : showingQuizzes ? "No quizzes loaded yet"
                     : showingJoined ? "Nothing joined yet"
+                    : showingWon ? (string.IsNullOrWhiteSpace(AppSettings.Current.SteamIdentity) ? "Set your Steam account" : "No wins found yet")
                     : showingHistory ? "No history yet"
                     : "No creator giveaways";
                 string detail = filterBox.TextLength > 0 ? "Try another search, or press Esc to clear it."
                     : showingQuizzes ? "Press Refresh to load the quizzes from community.skin.club."
                     : showingJoined ? "Use the + button on a giveaway to save it here."
+                    : showingWon ? (string.IsNullOrWhiteSpace(AppSettings.Current.SteamIdentity)
+                        ? "Add your Steam profile link or name in Settings, then press Refresh."
+                        : "Ended giveaways' winners lists are checked for your Steam account on every Refresh.")
                     : showingHistory ? "Ended giveaways are kept here automatically."
                     : "Press Refresh to re-check saved links, or Deep Search to find new ones.";
                 int top = grid.ColumnHeadersHeight + Math.Max(84, (grid.ClientSize.Height - grid.ColumnHeadersHeight) / 2 - 10);
                 e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 PointF iconAt = new PointF(grid.ClientSize.Width / 2f, top - 42);
                 BackdropArt.Glow(e.Graphics, iconAt, 64, Ui.Pink, 70);
-                Icons.DrawCentered(e.Graphics, filterBox.TextLength > 0 ? Icons.Magnifier : (showingHistory ? Icons.Hourglass : (showingJoined ? Icons.Check : Icons.Package)),
+                Icons.DrawCentered(e.Graphics, filterBox.TextLength > 0 ? Icons.Magnifier : (showingWon ? Icons.Trophy : showingHistory ? Icons.Hourglass : (showingJoined ? Icons.Check : Icons.Package)),
                     iconAt.X, iconAt.Y, 64);
                 Rectangle headingRect = new Rectangle(20, top, Math.Max(1, grid.ClientSize.Width - 40), 28);
                 Rectangle detailRect = new Rectangle(20, top + 30, Math.Max(1, grid.ClientSize.Width - 40), 24);
@@ -918,7 +975,7 @@ namespace SkinClubGiveawayDesktop
             scanStatus.Margin = new Padding(0);
             scanStatus.BackColor = Color.Transparent;
             scanStatus.ForeColor = Muted;
-            scanStatus.Font = new Font("Segoe UI", 9F);
+            scanStatus.Font = new Font("Segoe UI", 9.5F);
             scanStatus.TextAlign = ContentAlignment.MiddleLeft;
             scanStatus.AutoEllipsis = true;
             scanStatus.Text = "Ready";
@@ -930,7 +987,7 @@ namespace SkinClubGiveawayDesktop
             lastCheck.Margin = new Padding(12, 0, 0, 0);
             lastCheck.BackColor = Color.Transparent;
             lastCheck.ForeColor = Muted;
-            lastCheck.Font = new Font("Segoe UI", 9F);
+            lastCheck.Font = new Font("Segoe UI", 9.5F);
             lastCheck.Text = "Last checked: never";
             status.Controls.Add(lastCheck, 3, 0);
 
@@ -958,7 +1015,7 @@ namespace SkinClubGiveawayDesktop
         private UiButton MakeTab(string text)
         {
             UiButton tab = UiButton.Create(text, UiButtonKind.Tab, 0);
-            tab.Margin = new Padding(0, 0, 8, 0);
+            tab.Margin = new Padding(0, 0, 10, 0);
             return tab;
         }
 
@@ -1012,13 +1069,20 @@ namespace SkinClubGiveawayDesktop
             if (e.RowIndex < 0 || e.ColumnIndex < 0) { SetHover(-1, -1, false); grid.Cursor = Cursors.Default; return; }
             string name = grid.Columns[e.ColumnIndex].Name;
             Rectangle cell = grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
-            bool onCopy = (name == "Link" || name == "PromoCode") && CopyButtonRect(cell).Contains(cell.X + e.X, cell.Y + e.Y);
+            bool onCopy = (name == "Link" || name == "PromoCode" || IsPrizeCopyCell(name)) && CopyButtonRect(cell).Contains(cell.X + e.X, cell.Y + e.Y);
             SetHover(e.RowIndex, e.ColumnIndex, onCopy);
 
             GiveawayItem item = grid.Rows[e.RowIndex].Tag as GiveawayItem;
             bool clickable = name == "JoinedAction" || name == "Link" ||
-                (name == "PromoCode" && item != null && !string.IsNullOrWhiteSpace(item.PromoCode) && item.PromoCode != "-");
+                (name == "PromoCode" && item != null && !string.IsNullOrWhiteSpace(item.PromoCode) && item.PromoCode != "-") ||
+                (IsPrizeCopyCell(name) && item != null && !string.IsNullOrWhiteSpace(item.WonPrize));
             grid.Cursor = clickable ? Cursors.Hand : Cursors.Default;
+        }
+
+        // In the Won tab the prize cell holds the skin you won, with a copy button like links and codes.
+        private bool IsPrizeCopyCell(string columnName)
+        {
+            return showingWon && columnName == "PrizePool";
         }
 
         private static string ShortUrl(string url)
@@ -1215,7 +1279,15 @@ namespace SkinClubGiveawayDesktop
                         // A trophy, then the total prize value.
                         Icons.DrawCentered(g, Icons.Trophy, text.X + 11, cb.Y + (cb.Height - 1) / 2f, 22);
                         Rectangle prizeRect = new Rectangle(text.X + 28, text.Y, Math.Max(1, text.Width - 28), text.Height);
-                        if (showingQuizzes) // a skin name, not an amount
+                        if (showingWon)
+                        {
+                            // The skin you won, in the Won tab's color, with a copy button.
+                            prizeRect.Width = Math.Max(1, prizeRect.Width - 30);
+                            TextRenderer.DrawText(g, value, FitFont(g, value, prizeRect.Width, cellBold, cellFont, cellFontSmall), prizeRect,
+                                Ui.Mix(WonColor, Color.White, 0.25), Ui.Single);
+                            DrawCopyIcon(g, CopyButtonRect(cb), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
+                        }
+                        else if (showingQuizzes) // a skin name, not an amount
                             TextRenderer.DrawText(g, value, FitFont(g, value, prizeRect.Width, cellFont, cellFontSmall), prizeRect, ended ? Ui.Muted : Ui.TextSoft, Ui.Single);
                         else
                             TextRenderer.DrawText(g, value, numberFont, prizeRect, ended ? Ui.Muted : Color.FromArgb(255, 150, 226), Ui.Single);
@@ -1353,6 +1425,16 @@ namespace SkinClubGiveawayDesktop
                 return;
             }
 
+            if (IsPrizeCopyCell(columnName))
+            {
+                // Like a promocode, the skin name is copied by clicking anywhere in its cell.
+                Rectangle prizeCell = grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
+                if (!string.IsNullOrWhiteSpace(item.WonPrize))
+                    CopyToClipboard(item.WonPrize, "Skin name copied to clipboard",
+                        grid.PointToScreen(new Point(prizeCell.X + e.X, prizeCell.Y + e.Y)), "SKIN COPIED");
+                return;
+            }
+
             if (columnName == "Link" || columnName == "PromoCode")
             {
                 Rectangle cellBounds = grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
@@ -1477,6 +1559,10 @@ namespace SkinClubGiveawayDesktop
             if (showingQuizzes)
             {
                 list = (data.Quizzes ?? new List<GiveawayItem>()).Where(delegate(GiveawayItem q) { return q != null; }).ToList();
+            }
+            else if (showingWon)
+            {
+                list = data.Items.Where(delegate(GiveawayItem i) { return !string.IsNullOrEmpty(i.WonPrize); }).ToList();
             }
             else if (showingJoined)
             {
@@ -1714,6 +1800,18 @@ namespace SkinClubGiveawayDesktop
             showingHistory = history;
             showingLogs = logs;
             showingSync = false;
+            showingWon = false;
+            Render();
+        }
+
+        private void ShowWonView()
+        {
+            showingQuizzes = false;
+            showingJoined = false;
+            showingHistory = false;
+            showingLogs = false;
+            showingSync = false;
+            showingWon = true;
             Render();
         }
 
@@ -1724,6 +1822,7 @@ namespace SkinClubGiveawayDesktop
             showingHistory = false;
             showingLogs = false;
             showingSync = true;
+            showingWon = false;
             Render();
         }
 
@@ -1732,24 +1831,30 @@ namespace SkinClubGiveawayDesktop
         private void ApplyColumnsForView()
         {
             bool quiz = showingQuizzes;
-            if (grid.Columns["PromoCode"].Visible == !quiz && grid.Columns["Creator"].HeaderText == (quiz ? "QUIZ" : "CREATOR")) return;
+            bool won = showingWon;
+            string prizeHeader = quiz ? "1ST PRIZE" : won ? "YOUR PRIZE" : "PRIZE POOL";
+            if (grid.Columns["PromoCode"].Visible == !(quiz || won) && grid.Columns["Creator"].HeaderText == (quiz ? "QUIZ" : "CREATOR") &&
+                grid.Columns["PrizePool"].HeaderText == prizeHeader &&
+                grid.Columns["JoinedAction"].Visible == !(quiz || won || showingHistory)) return;
             grid.Columns["Creator"].HeaderText = quiz ? "QUIZ" : "CREATOR";
             grid.Columns["Creator"].Width = quiz ? 350 : 180;
-            grid.Columns["PrizePool"].HeaderText = quiz ? "1ST PRIZE" : "PRIZE POOL";
-            grid.Columns["PrizePool"].Width = quiz ? 300 : 116;
+            grid.Columns["PrizePool"].HeaderText = prizeHeader;
+            grid.Columns["PrizePool"].Width = quiz ? 300 : won ? 420 : 116;
             grid.Columns["Ticket"].HeaderText = quiz ? "PEOPLE" : "TICKETS";
             grid.Columns["Ticket"].Width = quiz ? 110 : 128;
-            grid.Columns["PromoCode"].Visible = !quiz;
-            grid.Columns["MinimumDeposit"].Visible = !quiz;
-            grid.Columns["JoinedAction"].Visible = !quiz;
+            grid.Columns["PromoCode"].Visible = !(quiz || won);
+            grid.Columns["MinimumDeposit"].Visible = !(quiz || won);
+            // No join button on giveaways that are already over: History lists only those (Won too).
+            grid.Columns["JoinedAction"].Visible = !(quiz || won || showingHistory);
         }
 
         private void ApplyViewTheme()
         {
-            SetTab(activeButton, !showingHistory && !showingJoined && !showingLogs && !showingQuizzes && !showingSync);
+            SetTab(activeButton, !showingHistory && !showingJoined && !showingLogs && !showingQuizzes && !showingSync && !showingWon);
             SetTab(quizzesButton, showingQuizzes);
             SetTab(joinedButton, showingJoined);
             SetTab(historyButton, showingHistory);
+            SetTab(wonButton, showingWon);
             SetTab(syncButton, showingSync);
             SetTab(logsButton, showingLogs);
             viewTitle.ForeColor = TextColor;
@@ -1778,7 +1883,7 @@ namespace SkinClubGiveawayDesktop
         // Save the sort of the tab being left and restore the sort of the tab being opened.
         private void SwitchSortForView()
         {
-            string view = showingQuizzes ? "quizzes" : (showingHistory ? "history" : (showingJoined ? "joined" : "active"));
+            string view = showingQuizzes ? "quizzes" : showingWon ? "won" : (showingHistory ? "history" : (showingJoined ? "joined" : "active"));
             if (view == currentSortView) return;
             sortByView[currentSortView] = new KeyValuePair<string, bool>(sortColumn, sortAscending);
             KeyValuePair<string, bool> next = sortByView[view];
@@ -1804,10 +1909,12 @@ namespace SkinClubGiveawayDesktop
             grid.Visible = !showingLogs && !showingSync;
             filterPanelRef.Visible = !showingLogs && !showingSync;
             logActions.Visible = showingLogs;
+            UpdateOldGiveawaysButton();
             int ac = data.Items.Count(delegate(GiveawayItem i) { return string.Equals(i.Status, "active", StringComparison.OrdinalIgnoreCase) && !i.Joined; });
             List<GiveawayItem> endedItems = data.Items.Where(delegate(GiveawayItem i) { return string.Equals(i.Status, "ended", StringComparison.OrdinalIgnoreCase) && !i.Joined; }).ToList();
             int hc = AppSettings.Current.HistoryLatestOnly ? GiveawayInfo.LatestPerCreator(endedItems).Count : endedItems.Count;
             int jc = data.Items.Count(delegate(GiveawayItem i) { return i.Joined; });
+            int wc = data.Items.Count(delegate(GiveawayItem i) { return !string.IsNullOrEmpty(i.WonPrize); });
             lastCheck.Text = "Last checked: " + FormatTime(data.LastScan);
 
             int qc = (data.Quizzes ?? new List<GiveawayItem>()).Count(delegate(GiveawayItem q) { return q != null && string.Equals(q.Status, "active", StringComparison.OrdinalIgnoreCase); });
@@ -1815,6 +1922,7 @@ namespace SkinClubGiveawayDesktop
             SetTabText(quizzesButton, "Quizzes", qc);
             SetTabText(historyButton, "History", hc);
             SetTabText(joinedButton, "Joined", jc);
+            SetTabText(wonButton, "Won", wc);
             UpdateStats(ac, jc);
             if (!showingLogs && !showingSync) ApplyColumnsForView();
 
@@ -1831,12 +1939,19 @@ namespace SkinClubGiveawayDesktop
                 viewTitle.Text = "JOINED GIVEAWAYS";
                 viewSubtitle.Text = "Saved by you  \u00b7  use \u00d7 to move an item back to Creator or History";
             }
+            else if (showingWon)
+            {
+                viewTitle.Text = "WON";
+                viewSubtitle.Text = string.IsNullOrWhiteSpace(AppSettings.Current.SteamIdentity)
+                    ? "Add your Steam profile link or name in Settings to find your prizes"
+                    : "Prizes found for your Steam profile  \u00b7  from winners lists";
+            }
             else if (showingHistory)
             {
                 viewTitle.Text = "GIVEAWAY HISTORY";
                 viewSubtitle.Text = AppSettings.Current.HistoryLatestOnly
-                    ? "Most recently ended first  \u00b7  each creator's latest giveaway  \u00b7  older ones stay saved (see Settings)"
-                    : "The " + AppSettings.Current.HistoryLimit + " most recent ended giveaways  \u00b7  older ones are removed automatically";
+                    ? "Newest first  \u00b7  latest per creator"
+                    : "Every ended giveaway  \u00b7  newest first";
             }
             else if (showingSync)
             {
@@ -1932,7 +2047,8 @@ namespace SkinClubGiveawayDesktop
                 string promoCode = string.IsNullOrWhiteSpace(i.PromoCode) ? "-" : i.PromoCode;
                 string minimumDeposit = string.IsNullOrWhiteSpace(i.MinimumDeposit) ? "-" : i.MinimumDeposit;
                 DataGridViewRow gridRow = new DataGridViewRow();
-                string prize = string.IsNullOrWhiteSpace(i.PrizePool) ? "-" : i.PrizePool;
+                string prize = showingWon ? (string.IsNullOrWhiteSpace(i.WonPrize) ? "-" : i.WonPrize)
+                    : (string.IsNullOrWhiteSpace(i.PrizePool) ? "-" : i.PrizePool);
                 gridRow.CreateCells(grid, i.Creator ?? "Unknown", i.Url ?? "", prize, i.Ticket ?? "-", promoCode, minimumDeposit, deadline, "");
                 gridRow.Tag = i;
                 gridRow.Height = 56;
@@ -1943,6 +2059,7 @@ namespace SkinClubGiveawayDesktop
             grid.SuspendLayout();
             grid.Rows.Clear();
             if (built.Count > 0) grid.Rows.AddRange(built.ToArray());
+            FitWonPrizeColumn();
             UpdateSortGlyph();
             if (selectedUrl != null)
             {
@@ -1954,6 +2071,30 @@ namespace SkinClubGiveawayDesktop
                 grid.FirstDisplayedScrollingRowIndex = Math.Min(firstRow, grid.Rows.Count - 1);
             grid.ResumeLayout();
             grid.Invalidate();
+        }
+
+        // Won tab: the prize column is as wide as the longest skin name (full size, trophy and copy
+        // button included), so names are not cut off. It only gives way when the window is too narrow,
+        // keeping the other columns usable; then the name drops to a smaller font before any "...".
+        private void FitWonPrizeColumn()
+        {
+            if (!showingWon || grid.Columns.Count == 0) return;
+            DataGridViewColumn prize = grid.Columns["PrizePool"];
+            int longest = 0;
+            foreach (DataGridViewRow row in grid.Rows)
+            {
+                GiveawayItem item = row.Tag as GiveawayItem;
+                if (item == null || string.IsNullOrWhiteSpace(item.WonPrize)) continue;
+                longest = Math.Max(longest, TextRenderer.MeasureText(item.WonPrize, cellBold, new Size(4000, 60), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width);
+            }
+            // 16 + 16 cell padding, 28 for the trophy, 30 for the copy button, a little air.
+            int wanted = Math.Max(300, longest + 16 * 2 + 28 + 30 + 8);
+            int others = 0;
+            foreach (DataGridViewColumn c in grid.Columns)
+                if (c.Visible && c != prize) others += c.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill ? c.MinimumWidth : c.Width;
+            int room = grid.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - others - 2;
+            int width = Math.Max(240, Math.Min(wanted, room));
+            if (prize.Width != width) prize.Width = width;
         }
 
         private void UpdateLogs()
@@ -2015,6 +2156,7 @@ namespace SkinClubGiveawayDesktop
             if (source == null) return clone;
             clone.LastScan = source.LastScan;
             clone.LastDeepScan = source.LastDeepScan;
+            if (source.ArchivedHosts != null) clone.ArchivedHosts.AddRange(source.ArchivedHosts);
             if (source.Items != null)
             {
                 foreach (GiveawayItem i in source.Items)
@@ -2024,7 +2166,8 @@ namespace SkinClubGiveawayDesktop
                     {
                         Creator = i.Creator, Url = i.Url, Status = i.Status, Ticket = i.Ticket, PromoCode = i.PromoCode,
                         MinimumDeposit = i.MinimumDeposit, PrizePool = i.PrizePool, Deadline = i.Deadline, LastChecked = i.LastChecked, Source = i.Source,
-                        Error = i.Error, Joined = i.Joined, JoinedAt = i.JoinedAt, HistorySince = i.HistorySince, RenderedAt = i.RenderedAt
+                        Error = i.Error, Joined = i.Joined, JoinedAt = i.JoinedAt, HistorySince = i.HistorySince, RenderedAt = i.RenderedAt,
+                        WonPrize = i.WonPrize, ResultsCheckedAt = i.ResultsCheckedAt, WinIdentity = i.WinIdentity
                     });
                 }
             }
@@ -2047,6 +2190,7 @@ namespace SkinClubGiveawayDesktop
             refreshButton.Enabled = !value;
             deepButton.Enabled = !value;
             addButton.Enabled = !value;
+            UpdateOldGiveawaysButton();
 
             // View navigation must stay usable during long scans. Deep Search and
             // Refresh now work on a cloned data snapshot, so switching between
@@ -2078,6 +2222,7 @@ namespace SkinClubGiveawayDesktop
                 // Run the entire scan away from the WinForms UI thread so Chromium
                 // startup/parsing can never make Windows show the spinning busy cursor.
                 HashSet<string> before = ActiveKeys();
+                HashSet<string> wonBefore = WonKeys();
                 bool firstScan = string.IsNullOrEmpty(data.LastScan);
                 // The Refresh button is a quick status check: tickets, deadline and ended-or-not straight
                 // from each saved page, without opening a browser. Automatic refreshes keep their schedule.
@@ -2093,6 +2238,7 @@ namespace SkinClubGiveawayDesktop
                 DataStore.Save(data);
                 Render();
                 if (!manual && !firstScan) NotifyChanges(before);
+                NotifyWins(wonBefore);
             }
             catch (Exception ex)
             {
@@ -2123,6 +2269,7 @@ namespace SkinClubGiveawayDesktop
             try
             {
                 HashSet<string> before = ActiveKeys();
+                HashSet<string> wonBefore = WonKeys();
                 bool firstScan = string.IsNullOrEmpty(data.LastScan);
                 Scanner.RecheckDeadlines = manual;
                 AppData scanData = CloneDataForScan(data);
@@ -2136,6 +2283,7 @@ namespace SkinClubGiveawayDesktop
                 DataStore.Save(data);
                 Render();
                 if (!manual && !firstScan) NotifyChanges(before);
+                NotifyWins(wonBefore);
                 int ac =data.Items.Count(delegate(GiveawayItem i) { return string.Equals(i.Status, "active", StringComparison.OrdinalIgnoreCase) && !i.Joined; });
                 // Never present a scan as complete if some pages or sources could not be read.
                 int unreachable = Scanner.LastUnreachable;
@@ -2161,6 +2309,57 @@ namespace SkinClubGiveawayDesktop
                 scanStatus.Text = doneText;
                 scanStatus.ForeColor = doneColor;
                 await Task.Delay(doneMs);
+                if (!scanning && !IsDisposed && !Disposing) { scanStatus.Text = "Ready"; scanStatus.ForeColor = Muted; }
+            }
+        }
+
+        // Shown on the History tab only. Says how many creator sites still need their one-time search
+        // for old giveaways (back to December 2024); when there are none it is shown done and disabled.
+        private void UpdateOldGiveawaysButton()
+        {
+            if (oldGiveawaysButton == null || data == null) return;
+            oldGiveawaysButton.Visible = showingHistory && !showingLogs && !showingSync;
+            if (!oldGiveawaysButton.Visible) return;
+            int pending = Scanner.PendingArchiveSites(data).Count;
+            oldGiveawaysButton.Text = pending == 0 ? "Old giveaways: all found" : "Find old giveaways (" + pending + " site" + (pending == 1 ? "" : "s") + ")";
+            oldGiveawaysButton.Enabled = pending > 0 && !scanning;
+        }
+
+        private async Task FindOldGiveawaysAsync()
+        {
+            if (scanning) return;
+            int sites = Scanner.PendingArchiveSites(data).Count;
+            if (sites == 0) return;
+            SetScanning(true, "Finding old giveaways on " + sites + " creator site" + (sites == 1 ? "" : "s") + " (back to December 2024)...");
+            string doneText = null;
+            Color doneColor = Success;
+            try
+            {
+                HashSet<string> wonBefore = WonKeys();
+                AppData scanData = CloneDataForScan(data);
+                AppData scanned = await Task.Run(async delegate { return await Scanner.FindOldGiveawaysAsync(scanData); });
+                if (IsDisposed || Disposing) return;
+                Scanner.ApplyScanResults(data, scanned);
+                DataStore.Save(data);
+                Render();
+                NotifyWins(wonBefore);
+                int left = Scanner.PendingArchiveSites(data).Count;
+                int found = Scanner.LastOldGiveawaysFound;
+                doneText = "Old giveaways: " + found + " page" + (found == 1 ? "" : "s") + " found" +
+                    (left > 0 ? "  \u2022  " + left + " site" + (left == 1 ? "" : "s") + " could not be fully read, press again later" : "  \u2022  all sites done");
+                doneColor = left > 0 ? Warning : Success;
+            }
+            catch (Exception ex)
+            {
+                ActivityLog.Write("ERROR", "Finding old giveaways failed: " + ex.Message);
+                if (!IsDisposed && !Disposing) MessageBox.Show(this, ex.Message, "Finding old giveaways failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+            }
+            finally { SetScanning(false, ""); ReleaseScanMemory(); }
+            if (doneText != null && !IsDisposed && !Disposing)
+            {
+                scanStatus.Text = doneText;
+                scanStatus.ForeColor = doneColor;
+                await Task.Delay(doneColor == Success ? 4000 : 10000);
                 if (!scanning && !IsDisposed && !Disposing) { scanStatus.Text = "Ready"; scanStatus.ForeColor = Muted; }
             }
         }

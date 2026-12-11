@@ -173,6 +173,38 @@ object ScannerEngine {
         return slugs.toList()
     }
 
+    // The old-giveaway search (History tab, "Find old giveaways") goes back to this month: two years
+    // before the day it was set (11 December 2026). A fixed date, same as the desktop app.
+    val ARCHIVE_START: LocalDate = LocalDate.of(2024, 12, 1)
+
+    // Creator giveaways are dated the 1st, 2nd or 3rd of a month. These dates from this month back
+    // to ARCHIVE_START, newest first.
+    fun archiveSlugs(today: LocalDate = LocalDate.now()): List<String> {
+        val fmt = DateTimeFormatter.ofPattern("ddMMyy", Locale.US)
+        val slugs = ArrayList<String>()
+        var m = today.withDayOfMonth(1)
+        while (!m.isBefore(ARCHIVE_START)) {
+            for (day in 1..3) slugs.add(fmt.format(m.withDayOfMonth(day)))
+            m = m.minusMonths(1)
+        }
+        return slugs
+    }
+
+    // Archive probes for each .club site in sources not yet searched for old giveaways; sites are
+    // added to started, and those in skip (done in an earlier search) are left out.
+    fun archiveCandidates(sources: List<Candidate>, skip: Set<String>, started: MutableMap<String, String>): List<Candidate> {
+        val probes = ArrayList<Candidate>()
+        val slugs = archiveSlugs()
+        for (c in sources) {
+            val host = GiveawayInfo.hostKey(c.url)
+            if (!host.endsWith(".club") || skip.contains(host) || started.containsKey(host)) continue
+            val creator = GiveawayInfo.inferCreator("https://$host/", c.creator)
+            started[host] = creator
+            for (slug in slugs) probes.add(Candidate(creator, buildProbeUrl(host, slug), "archive-probe"))
+        }
+        return probes
+    }
+
     private fun generatedCandidates(): List<Candidate> {
         val slugs = fastProbeSlugs()
         val list = ArrayList<Candidate>()
@@ -423,8 +455,11 @@ object ScannerEngine {
                     recheckAfter = Duration.ofMinutes(settings.deadlineRecheckMinutes.toLong()),
                     nowUtc = Instant.now()
                 )
+                // Guessed date links (including the old-giveaway search's) only open a browser when
+                // the page itself looks like a giveaway; some sites answer any date with a page.
                 val generatedProbe = c.source.equals("domain-probe", ignoreCase = true) ||
-                    c.source.equals("discovered-domain-probe", ignoreCase = true)
+                    c.source.equals("discovered-domain-probe", ignoreCase = true) ||
+                    c.source.equals("archive-probe", ignoreCase = true)
                 val staticSignal = !status.equals("unknown", ignoreCase = true) ||
                     ScannerParsing.staticGiveawaySignalRegex.containsMatchIn(html)
                 val endedPage = status.equals("ended", ignoreCase = true)
@@ -727,7 +762,7 @@ object ScannerEngine {
             if (existingIdx == null) {
                 var added = u
                 if (added.status.equals("ended", ignoreCase = true) && added.historySince.isNullOrBlank()) {
-                    added = added.copy(historySince = nowIso)
+                    added = added.copy(historySince = GiveawayInfo.firstSeenEnded(added.url, Instant.now()).toString())
                 }
                 existing.add(added)
                 byKey[key] = existing.lastIndex
@@ -805,7 +840,10 @@ object ScannerEngine {
                     source = s.source,
                     error = s.error,
                     renderedAt = s.renderedAt,
-                    historySince = s.historySince
+                    historySince = s.historySince,
+                    wonPrize = s.wonPrize,
+                    resultsCheckedAt = s.resultsCheckedAt,
+                    winIdentity = s.winIdentity
                 )
             }
         }
@@ -814,8 +852,90 @@ object ScannerEngine {
             items = mergedItems,
             quizzes = nextQuizzes,
             lastScan = scanned.lastScan ?: live.lastScan,
-            lastDeepScan = scanned.lastDeepScan ?: live.lastDeepScan
+            lastDeepScan = scanned.lastDeepScan ?: live.lastDeepScan,
+            archivedHosts = (live.archivedHosts + scanned.archivedHosts).distinctBy { it.lowercase(Locale.ROOT) }
         )
+    }
+
+    // ---- Your prizes: winners lists of ended giveaways (same rules as the desktop app) ----
+
+    // How long after a giveaway ends its page is re-read while no winners list is published yet.
+    private val RESULTS_WAIT: Duration = Duration.ofDays(14)
+    private val vanityCache = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    // Winners lists link to /profiles/<SteamID64>, so a custom /id/<name> link is turned into its
+    // SteamID64 once (Steam's public profile XML). Falls back to the custom name if that fails.
+    private suspend fun resolveIdentityKey(input: String, settings: AppSettings): String {
+        val key = WinCheck.identityKey(input)
+        if (!key.startsWith("vanity:")) return key
+        val vanity = key.removePrefix("vanity:")
+        vanityCache[vanity]?.let { return it }
+        var resolved = key
+        try {
+            val f = fetchPage("https://steamcommunity.com/id/" + URLEncoder.encode(vanity, "UTF-8") + "/?xml=1", 256 * 1024, false, settings)
+            WinCheck.steamXmlId64Regex.find(f.body.orEmpty())?.let { resolved = "id:" + it.groupValues[1] }
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
+            ActivityLog.write("WARN", "Could not look up the Steam profile $vanity: ${e.message}")
+        }
+        vanityCache[vanity] = resolved
+        return resolved
+    }
+
+    // Reads the winners list of each ended giveaway that still needs it and records your prizes. A page
+    // is read again only while its list may still be published (14 days after it ended) or when the
+    // Steam identity in Settings changed.
+    private suspend fun checkWins(items: MutableList<GiveawayItem>, settings: AppSettings) {
+        val input = settings.steamIdentity
+        if (input.isBlank()) return
+        val key = resolveIdentityKey(input, settings)
+        if (key.isEmpty()) return
+        val waitFrom = Instant.now().minus(RESULTS_WAIT)
+        val due = items.indices.filter { idx ->
+            val i = items[idx]
+            if (!i.status.equals("ended", ignoreCase = true)) return@filter false
+            if (i.winIdentity != key) return@filter true
+            val endedAt = GiveawayInfo.recency(i)
+            i.resultsCheckedAt == null && endedAt != Instant.MIN && endedAt.isAfter(waitFrom)
+        }
+        if (due.isEmpty()) return
+        phase = "Checking winners lists for your prizes"
+        ActivityLog.write("WINS", "Checking ${due.size} ended giveaway(s) for your prizes")
+        checksTotalCounter.addAndGet(due.size)
+        val throttle = Semaphore(settings.probeConcurrency)
+        val lists = coroutineScope {
+            due.map { idx ->
+                async(Dispatchers.IO) {
+                    throttle.withPermit {
+                        try {
+                            val f = fetchPage(items[idx].url, MAX_PAGE_BYTES, true, settings)
+                            if (f.status in 200..299 && f.body != null) WinCheck.parseWinners(f.body) else null
+                        } catch (e: Exception) {
+                            if (e is CancellationException) throw e
+                            null
+                        } finally {
+                            checksDoneCounter.incrementAndGet()
+                        }
+                    }
+                }
+            }.awaitAll()
+        }
+        val stamp = DateUtils.nowUtcIso()
+        var newWins = 0
+        due.forEachIndexed { n, idx ->
+            val winners = lists[n] ?: return@forEachIndexed   // page not read: try again next time
+            var item = items[idx].copy(winIdentity = key)
+            if (winners.isNotEmpty()) {
+                val prize = winners.filter { WinCheck.isWinFor(it, key) }.joinToString("; ") { it.prize }
+                if (prize.isNotEmpty() && item.wonPrize.isNullOrEmpty()) {
+                    newWins++
+                    ActivityLog.write("WON", "${item.creator} ${item.url} — $prize")
+                }
+                item = item.copy(wonPrize = prize, resultsCheckedAt = stamp)
+            }
+            items[idx] = item
+        }
+        ActivityLog.write("WINS", "Winners lists checked; $newWins new win(s)")
     }
 
     suspend fun refreshSaved(data: AppData, settings: AppSettings): AppData = scanMutex.withLock {
@@ -844,6 +964,7 @@ object ScannerEngine {
             fillMissingPrizePools(mutableItems, settings)
             phase = "Refresh: reading quizzes"
             val updatedQuizzes = refreshQuizzes(data.quizzes, settings) ?: data.quizzes
+            checkWins(mutableItems, settings)
             val nowIso = DateUtils.nowUtcIso()
             ActivityLog.write("SCAN", "Refresh complete; ${updates.size} pages checked")
             data.copy(
@@ -876,7 +997,8 @@ object ScannerEngine {
             val throttle = Semaphore(settings.probeConcurrency)
             val saved = data.items.map { Candidate(it.creator, it.url, it.source.orEmpty().ifBlank { "saved" }) }
             val savedProbes = saved.toMutableList().also { addDiscoveredDomainProbes(it) }
-
+            // Deep Search only looks for new giveaways. Old ones (back to ARCHIVE_START) are found once
+            // per site by the History tab's "Find old giveaways" (findOldGiveaways).
             val initialCandidates = ArrayList<Candidate>().apply {
                 addAll(saved)
                 addAll(generatedCandidates())
@@ -926,35 +1048,8 @@ object ScannerEngine {
                 (initialJob.await() + discoveredResults).toMutableList()
             }
 
-            // 3 retry rounds for unreachable pages
-            for (round in 1..3) {
-                val failedIndices = allUpdates.indices.filter { allUpdates[it].unreachable }
-                if (failedIndices.isEmpty()) break
-                phase = "Deep Search: re-checking ${failedIndices.size} unreachable pages (round $round of 3)"
-                ActivityLog.write("SCAN", "${failedIndices.size} pages could not be read; checking them again (round $round of 3)")
-                checksTotalCounter.addAndGet(failedIndices.size)
-                delay(2000L * round)
-                val slow = Semaphore(4)
-                val redone = coroutineScope {
-                    failedIndices.map { idx ->
-                        async(Dispatchers.IO) {
-                            val u = allUpdates[idx]
-                            validateCandidate(Candidate(u.creator, u.url, u.source ?: "retry"), slow, knownItems, settings)
-                        }
-                    }.awaitAll()
-                }
-                for (k in failedIndices.indices) {
-                    allUpdates[failedIndices[k]] = redone[k]
-                }
-            }
-
+            retryUnreachable(allUpdates, "Deep Search", knownItems, settings)
             lastDiscoveryFailures = discoveryFailuresCounter.get()
-            lastUnreachable = allUpdates.count { it.unreachable }
-            for (u in allUpdates) {
-                if (u.unreachable) {
-                    ActivityLog.write("WARN", "Could not reach after retries: ${u.url} (${u.error})")
-                }
-            }
 
             val useful = allUpdates.filter { u ->
                 val k = GiveawayInfo.giveawayKey(u.url)
@@ -966,6 +1061,7 @@ object ScannerEngine {
             fillMissingPrizePools(mutableItems, settings)
             phase = "Deep Search: reading quizzes"
             val updatedQuizzes = refreshQuizzes(data.quizzes, settings) ?: data.quizzes
+            checkWins(mutableItems, settings)
             val nowIso = DateUtils.nowUtcIso()
             ActivityLog.write("SCAN", "Deep Search complete; ${useful.size} useful results saved")
             data.copy(
@@ -974,6 +1070,88 @@ object ScannerEngine {
                 lastScan = nowIso,
                 lastDeepScan = nowIso
             )
+        } finally {
+            phase = "Idle"
+        }
+    }
+
+    // A page that could not be read at all is not "no giveaway here": check those again, slowly and a
+    // few at a time, before accepting they are unreachable. Sets lastUnreachable.
+    private suspend fun retryUnreachable(
+        allUpdates: MutableList<GiveawayItem>, label: String,
+        knownItems: Map<String, GiveawayItem>, settings: AppSettings
+    ) {
+        for (round in 1..3) {
+            val failedIndices = allUpdates.indices.filter { allUpdates[it].unreachable }
+            if (failedIndices.isEmpty()) break
+            phase = "$label: re-checking ${failedIndices.size} unreachable pages (round $round of 3)"
+            ActivityLog.write("SCAN", "${failedIndices.size} pages could not be read; checking them again (round $round of 3)")
+            checksTotalCounter.addAndGet(failedIndices.size)
+            delay(2000L * round)
+            val slow = Semaphore(4)
+            val redone = coroutineScope {
+                failedIndices.map { idx ->
+                    async(Dispatchers.IO) {
+                        val u = allUpdates[idx]
+                        validateCandidate(Candidate(u.creator, u.url, u.source ?: "retry"), slow, knownItems, settings)
+                    }
+                }.awaitAll()
+            }
+            for (k in failedIndices.indices) allUpdates[failedIndices[k]] = redone[k]
+        }
+        lastUnreachable = allUpdates.count { it.unreachable }
+        for (u in allUpdates) if (u.unreachable) ActivityLog.write("WARN", "Could not reach after retries: ${u.url} (${u.error})")
+    }
+
+    // Creator sites (saved giveaways and the built-in list) not yet searched for old giveaways,
+    // host -> creator name. Empty once every known site is done.
+    fun pendingArchiveSites(data: AppData): Map<String, String> {
+        val sources = data.items.map { Candidate(it.creator, it.url, "saved") } + generatedCandidates()
+        val pending = LinkedHashMap<String, String>()
+        archiveCandidates(sources, data.archivedHosts.map { it.lowercase(Locale.ROOT) }.toHashSet(), pending)
+        return pending
+    }
+
+    // Pages the last old-giveaway search found.
+    @Volatile var lastOldGiveawaysFound: Int = 0
+        private set
+
+    // History tab, "Find old giveaways": checks every creator site not yet done for giveaways back to
+    // ARCHIVE_START, once. A site is marked done (archivedHosts) only when all of its pages could be
+    // read; one with unreadable pages is tried again next time. Deep Search never does this.
+    suspend fun findOldGiveaways(data: AppData, settings: AppSettings): AppData = scanMutex.withLock {
+        try {
+            phase = "Finding old giveaways"
+            lastUnreachable = 0
+            resetChecks(0)
+            val sources = data.items.map { Candidate(it.creator, it.url, "saved") } + generatedCandidates()
+            val sites = LinkedHashMap<String, String>()
+            val probes = archiveCandidates(sources, data.archivedHosts.map { it.lowercase(Locale.ROOT) }.toHashSet(), sites)
+            ActivityLog.write("SCAN", "Finding old giveaways on ${sites.size} creator site${if (sites.size == 1) "" else "s"}, back to December 2024")
+            val knownItems = data.items.associateBy { GiveawayInfo.giveawayKey(it.url) }
+            val queued = HashSet<String>()
+            val unique = probes.filter { c ->
+                val k = GiveawayInfo.giveawayKey(c.url)
+                k.isNotEmpty() && !knownItems.containsKey(k) && queued.add(k)
+            }
+            checksTotalCounter.addAndGet(unique.size)
+            val throttle = Semaphore(settings.probeConcurrency)
+            val updates = coroutineScope {
+                unique.map { c -> async(Dispatchers.IO) { validateCandidate(c, throttle, knownItems, settings) } }.awaitAll()
+            }.toMutableList()
+            retryUnreachable(updates, "Finding old giveaways", knownItems, settings)
+
+            val unreachableHosts = updates.filter { it.unreachable }.map { GiveawayInfo.hostKey(it.url) }.toHashSet()
+            val nowArchived = (data.archivedHosts + sites.keys.filter { !unreachableHosts.contains(it) })
+                .distinctBy { it.lowercase(Locale.ROOT) }
+            val found = updates.filter { it.status == "active" || it.status == "ended" }
+            lastOldGiveawaysFound = found.size
+            val mutableItems = data.items.toMutableList()
+            mergeItems(mutableItems, found)
+            phase = "Finding old giveaways: reading winners lists"
+            checkWins(mutableItems, settings)
+            ActivityLog.write("SCAN", "Old-giveaway search complete; ${found.size} giveaway page${if (found.size == 1) "" else "s"} found")
+            data.copy(items = mutableItems, archivedHosts = nowArchived)
         } finally {
             phase = "Idle"
         }

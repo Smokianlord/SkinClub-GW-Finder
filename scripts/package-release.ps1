@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path $PSScriptRoot -Parent
-$version = '2.4.1'
+$version = '2.5.0'
 $tag = 'v' + $version
 $output = Join-Path $repo ('dist/' + $tag)
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('SkinClub-release-' + [Guid]::NewGuid().ToString('N'))
@@ -34,11 +34,11 @@ try {
     $metadata = [Diagnostics.FileVersionInfo]::GetVersionInfo($exe)
     if ($metadata.FileVersion -ne "$version.0" -or $metadata.ProductVersion -ne $version) { throw 'Executable version mismatch' }
     Copy-Item -LiteralPath $exe -Destination (Join-Path $repo 'SkinClubGWFinder.exe') -Force
-    foreach ($name in @('README.md', 'CHANGELOG.md', 'VERSION.txt', 'SkinClubGWFinder.ico', 'run.bat')) {
+    foreach ($name in @('README.md', 'CHANGELOG.md', 'VERSION.txt', 'assets/SkinClubGWFinder.ico')) {
         Copy-Item -LiteralPath (Join-Path $source $name) -Destination $portable
     }
     Copy-Item -LiteralPath (Join-Path $source 'assets/icons/LICENSE-fluentui-emoji.txt') -Destination (Join-Path $portable 'THIRD-PARTY-NOTICES.txt')
-    Copy-Item -LiteralPath (Join-Path $source "releases/$tag.md") -Destination (Join-Path $output 'RELEASE_NOTES.md') -Force
+    Copy-Item -LiteralPath (Join-Path $source "docs/release-notes/$tag.md") -Destination (Join-Path $output 'RELEASE_NOTES.md') -Force
     Copy-Item -LiteralPath $exe -Destination (Join-Path $output 'SkinClubGWFinder.exe') -Force
 
     $assets = [System.Collections.Generic.List[string]]@('SkinClubGWFinder.exe', "SkinClub-GW-Finder-$tag-Windows.zip", "SkinClub-GW-Finder-$tag-Source.zip")
@@ -63,7 +63,7 @@ try {
     $archive = [IO.Compression.ZipFile]::OpenRead((Join-Path $output "SkinClub-GW-Finder-$tag-Source.zip"))
     try {
         $entries = @($archive.Entries | ForEach-Object { $_.FullName.Replace('\', '/') })
-        foreach ($required in @('src/Program.cs', 'src/QrSyncTabView.cs', 'src/WirelessSyncService.cs', 'scripts/build.ps1', 'BUILD_EXE.bat', '.github/workflows/build.yml', 'tests/run.ps1', "releases/$tag.md", 'mobile/app/build.gradle.kts')) {
+        foreach ($required in @('src/Program.cs', 'src/QrSyncTabView.cs', 'src/WirelessSyncService.cs', 'scripts/build.ps1', 'scripts/build-and-run.bat', '.github/workflows/build.yml', 'tests/run.ps1', "docs/release-notes/$tag.md", 'mobile/app/build.gradle.kts')) {
             if ($entries -notcontains $required) { throw "Missing source archive entry: $required" }
         }
         if (@($entries | Where-Object { $_ -match '(^|/)data\.json|\.(exe|apk)$|(^|/)\.git/' }).Count -gt 0) { throw 'Unexpected private or binary source entry' }

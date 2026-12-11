@@ -71,19 +71,25 @@ namespace SkinClubGiveawayDesktop
             qrInner.Dock = DockStyle.Fill;
             qrInner.BackColor = Ui.Bg;
             qrInner.ColumnCount = 1;
-            qrInner.RowCount = 6;
+            qrInner.RowCount = 5;
             qrInner.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100F));
-            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 194F));
-            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 36F));
-            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 34F));
+            // The QR code takes the room left over by the fixed rows below it, so nothing overlaps
+            // when the window is short; it never grows past 190 px.
             qrInner.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
             qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
-            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 42F));
+            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 38F));
+            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 6F));
+            qrInner.RowStyles.Add(new RowStyle(SizeType.Absolute, 46F));
             qrCard.Controls.Add(qrInner);
 
             Panel qrFrame = new Panel();
             qrFrame.Size = new Size(190, 190);
-            qrFrame.Anchor = AnchorStyles.Top;
+            qrFrame.Anchor = AnchorStyles.None;
+            qrInner.Resize += delegate
+            {
+                int side = Math.Max(90, Math.Min(190, qrInner.Height - (42 + 38 + 6 + 46) - 8));
+                qrFrame.Size = new Size(side, side);
+            };
             qrFrame.BackColor = Color.White;
             qrFrame.Padding = new Padding(6);
             qrPicture = new PictureBox();
@@ -103,8 +109,8 @@ namespace SkinClubGiveawayDesktop
             urlLabel = new Label();
             urlLabel.Dock = DockStyle.Fill;
             urlLabel.ForeColor = Ui.Muted;
-            urlLabel.Font = Ui.MonoFont(8.5F);
-            urlLabel.TextAlign = ContentAlignment.TopCenter;
+            urlLabel.Font = Ui.MonoFont(9F);
+            urlLabel.TextAlign = ContentAlignment.MiddleCenter;
             urlLabel.Cursor = Cursors.Hand;
             urlLabel.Click += delegate
             {
@@ -116,19 +122,31 @@ namespace SkinClubGiveawayDesktop
 
             qrInner.Controls.Add(new Panel { Dock = DockStyle.Fill, BackColor = Ui.Bg }, 0, 3);
 
-            qrModeBtn = UiButton.Create("Show APK Download QR", UiButtonKind.Primary, 0);
+            // The two QR actions sit side by side under the code.
+            TableLayoutPanel qrActions = new TableLayoutPanel();
+            qrActions.Dock = DockStyle.Fill;
+            qrActions.Margin = new Padding(0);
+            qrActions.BackColor = Ui.Bg;
+            qrActions.ColumnCount = 2;
+            qrActions.RowCount = 1;
+            qrActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            qrActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50F));
+            qrActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
+            qrInner.Controls.Add(qrActions, 0, 4);
+
+            qrModeBtn = UiButton.Create("Get App QR", UiButtonKind.Primary, 0);
             qrModeBtn.Dock = DockStyle.Fill;
-            qrModeBtn.Margin = new Padding(8, 3, 8, 3);
+            qrModeBtn.Margin = new Padding(0, 2, 5, 0);
             qrModeBtn.FlatBackground = true;
             qrModeBtn.Click += delegate { showingApkQr = !showingApkQr; RefreshQr(); };
-            qrInner.Controls.Add(qrModeBtn, 0, 4);
+            qrActions.Controls.Add(qrModeBtn, 0, 0);
 
-            UiButton rotateBtn = UiButton.Create("New Pairing Secret", UiButtonKind.Ghost, 0);
+            UiButton rotateBtn = UiButton.Create("New Secret", UiButtonKind.Ghost, 0);
             rotateBtn.Dock = DockStyle.Fill;
-            rotateBtn.Margin = new Padding(8, 3, 8, 3);
+            rotateBtn.Margin = new Padding(5, 2, 0, 0);
             rotateBtn.FlatBackground = true;
             rotateBtn.Click += delegate { service.RotateToken(); };
-            qrInner.Controls.Add(rotateBtn, 0, 5);
+            qrActions.Controls.Add(rotateBtn, 1, 0);
 
             // Right Panel: Multi-User Identity + Flush Action Grid + Logs
             TableLayoutPanel right = new TableLayoutPanel();
@@ -152,7 +170,7 @@ namespace SkinClubGiveawayDesktop
             profHeader.Dock = DockStyle.Fill;
             profHeader.Margin = Padding.Empty;
             profHeader.ForeColor = Ui.Pink;
-            profHeader.Font = Ui.DisplayFont(8.5F);
+            profHeader.Font = Ui.DisplayFont(9F);
             profHeader.TextAlign = ContentAlignment.MiddleLeft;
             right.Controls.Add(profHeader, 0, 0);
 
@@ -242,7 +260,7 @@ namespace SkinClubGiveawayDesktop
             for (int c = 0; c < 4; c++) actionGrid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 25F));
             actionGrid.RowStyles.Add(new RowStyle(SizeType.Percent, 100F));
 
-            scanWifiBtn = UiButton.Create("Scan Wi-Fi for Phone", UiButtonKind.Primary, 0);
+            scanWifiBtn = UiButton.Create("Find Phone on Wi-Fi", UiButtonKind.Primary, 0);
             scanWifiBtn.Dock = DockStyle.Fill;
             scanWifiBtn.Margin = new Padding(0, 3, 6, 3);
             scanWifiBtn.FlatBackground = true;
@@ -253,9 +271,9 @@ namespace SkinClubGiveawayDesktop
                 scanWifiBtn.Enabled = true;
             };
 
-            UiButton fwBtn = UiButton.Create("Allow Wi-Fi Firewall", UiButtonKind.Ghost, 0);
+            UiButton fwBtn = UiButton.Create("Allow Firewall", UiButtonKind.Ghost, 0);
             fwBtn.Dock = DockStyle.Fill;
-            fwBtn.Margin = new Padding(2, 3, 4, 3);
+            fwBtn.Margin = new Padding(6, 3, 6, 3);
             fwBtn.FlatBackground = true;
             fwBtn.Click += delegate
             {
@@ -263,13 +281,13 @@ namespace SkinClubGiveawayDesktop
                 catch (Exception ex) { AppendSyncLog("Firewall permission canceled/failed: " + ex.Message); }
             };
 
-            UiButton importBtn = UiButton.Create("Import Giveaway List", UiButtonKind.Ghost, 0);
+            UiButton importBtn = UiButton.Create("Import List", UiButtonKind.Ghost, 0);
             importBtn.Dock = DockStyle.Fill;
-            importBtn.Margin = new Padding(4, 3, 2, 3);
+            importBtn.Margin = new Padding(6, 3, 6, 3);
             importBtn.FlatBackground = true;
             importBtn.Click += delegate { PromptImportGiveawayList(); };
 
-            UiButton exportBtn = UiButton.Create("Export Giveaway List", UiButtonKind.Ghost, 0);
+            UiButton exportBtn = UiButton.Create("Export List", UiButtonKind.Ghost, 0);
             exportBtn.Dock = DockStyle.Fill;
             exportBtn.Margin = new Padding(6, 3, 0, 3);
             exportBtn.FlatBackground = true;
@@ -283,11 +301,12 @@ namespace SkinClubGiveawayDesktop
 
             // Row 4: Clean option row
             legacyCheck = new CheckBox();
-            legacyCheck.Text = "Allow legacy phone sync (before QR update)";
+            // Over Wi-Fi the QR token is always required; this only covers a phone on a USB cable.
+            legacyCheck.Text = "Allow sync over a USB cable without scanning the QR code";
             legacyCheck.Checked = service.AllowLegacyFirstMigration;
             legacyCheck.Dock = DockStyle.Fill;
             legacyCheck.ForeColor = Ui.Muted;
-            legacyCheck.Font = new Font("Segoe UI", 8.5F);
+            legacyCheck.Font = new Font("Segoe UI", 9F);
             legacyCheck.Margin = new Padding(2, 0, 0, 2);
             legacyCheck.CheckedChanged += delegate { service.AllowLegacyFirstMigration = legacyCheck.Checked; };
             right.Controls.Add(legacyCheck, 0, 4);
@@ -366,15 +385,15 @@ namespace SkinClubGiveawayDesktop
                 string lanIp = WirelessSyncService.LocalIpv4Addresses().FirstOrDefault() ?? "127.0.0.1";
                 if (showingApkQr)
                 {
-                    qrHintLabel.Text = "Phone Camera: Install Mobile v2.4.1\nSame package, preserves existing data";
+                    qrHintLabel.Text = "Phone Camera: Install Mobile v2.5.0\nSame package, preserves existing data";
                     urlLabel.Text = service.BuildApkDownloadUrl() + "\n(click to copy)";
-                    qrModeBtn.Text = "Back to Sync QR Code";
+                    qrModeBtn.Text = "Sync QR";
                 }
                 else
                 {
                     qrHintLabel.Text = "Mobile: SYNC \u2192 Scan QR Code\n" + service.ActiveProfile.DisplayName + " (" + service.ActiveProfile.UserId + ")";
                     urlLabel.Text = "http://" + lanIp + ":" + WirelessSyncService.DefaultPort + "\n(click to copy LAN URL)";
-                    qrModeBtn.Text = "Show APK Download QR";
+                    qrModeBtn.Text = "Get App QR";
                 }
             }
             catch (Exception ex)

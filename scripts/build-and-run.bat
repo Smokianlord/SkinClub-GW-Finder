@@ -1,6 +1,7 @@
 @echo off
 setlocal
-cd /d "%~dp0"
+rem Builds SkinClubGWFinder.exe in the repository root and starts it.
+cd /d "%~dp0.."
 title Build SkinClub GW Finder
 
 set "APP=SkinClubGWFinder.exe"

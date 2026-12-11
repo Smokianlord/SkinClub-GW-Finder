@@ -134,6 +134,7 @@ fun SettingsDialog(
     var wirelessEnabled by remember { mutableStateOf(current.wirelessSyncEnabled) }
     var syncPort by remember { mutableStateOf(current.syncPort.toString()) }
     var customSyncUrl by remember { mutableStateOf(current.customSyncUrl) }
+    var steamIdentity by remember { mutableStateOf(current.steamIdentity) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -148,8 +149,18 @@ fun SettingsDialog(
             ) {
                 SettingNumberField("RECHECK SAVED GIVEAWAYS EVERY (MINUTES)", refreshMin) { refreshMin = it }
                 SettingNumberField("SEARCH FOR NEW GIVEAWAYS EVERY (MIN, 15+, 0=OFF)", deepMin) { deepMin = it }
-                SettingNumberField("HISTORY: ENDED GIVEAWAYS TO KEEP", historyLimit) { historyLimit = it }
                 SettingNumberField("WI-FI & QR SYNC PORT (DEFAULT 47821)", syncPort) { syncPort = it }
+
+                // Your Steam account: ended giveaways' winners lists are checked for it (Won tab).
+                Text("YOUR STEAM PROFILE LINK OR NAME (WON TAB)", color = ScColors.LinkColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                OutlinedTextField(
+                    value = steamIdentity,
+                    onValueChange = { steamIdentity = it },
+                    placeholder = { Text("steamcommunity.com/profiles/7656...", color = ScColors.Muted.copy(alpha = 0.6f)) },
+                    singleLine = true,
+                    colors = fieldColors(),
+                    modifier = Modifier.fillMaxWidth()
+                )
 
                 Text("SAVED SYNC URL (OPTIONAL MANUAL OVERRIDE)", color = ScColors.LinkColor, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
                 OutlinedTextField(
@@ -216,7 +227,8 @@ fun SettingsDialog(
                         historyLatestOnly = latestOnly,
                         wirelessSyncEnabled = wirelessEnabled,
                         syncPort = syncPort.toIntOrNull() ?: current.syncPort,
-                        customSyncUrl = customSyncUrl.trim()
+                        customSyncUrl = customSyncUrl.trim(),
+                        steamIdentity = steamIdentity.trim()
                     ).normalized()
                     onSave(next)
                     onDismiss()

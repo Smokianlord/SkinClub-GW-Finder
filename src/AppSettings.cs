@@ -33,6 +33,9 @@ namespace SkinClubGiveawayDesktop
         public int BrowserProcessLimit { get; set; }
         public int BrowserConcurrency { get; set; }
         public int BrowserMemoryLimitMB { get; set; }
+        // Your Steam profile link, SteamID64 or Steam name. Ended giveaways' winners lists are checked
+        // for it and matching prizes are listed in the Won tab. Empty = no win checks.
+        public string SteamIdentity { get; set; }
 
         public AppSettings()
         {
@@ -79,6 +82,8 @@ namespace SkinClubGiveawayDesktop
             BrowserProcessLimit = Clamp(BrowserProcessLimit, 5, 256);
             BrowserConcurrency = Clamp(BrowserConcurrency, 1, 16);
             BrowserMemoryLimitMB = Clamp(BrowserMemoryLimitMB, 512, 16384);
+            SteamIdentity = (SteamIdentity ?? "").Trim();
+            if (SteamIdentity.Length > 200) SteamIdentity = SteamIdentity.Substring(0, 200);
         }
 
         private static int Clamp(int value, int min, int max)

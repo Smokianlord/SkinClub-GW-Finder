@@ -108,32 +108,24 @@ class MobileSyncServer(
                             "userId" to snap.userId,
                             "userName" to snap.userName,
                             "deviceId" to snap.deviceId,
-                            "pairToken" to snap.expectedPcToken,
+                            // No token here: anyone on the Wi-Fi can call /ping. The PC proves it is the
+                            // paired one by sending its token to /export and /apply instead.
+                            "paired" to snap.expectedPcToken.isNotBlank(),
                             "model" to "${Build.MANUFACTURER} ${Build.MODEL}".trim(),
                             "syncRequested" to snap.syncRequested,
                             "revision" to snap.revision
                         )
                         writeHttpResponse(output, 200, SimpleJson.stringify(map))
                     }
-                    req.method == "GET" && req.path == "/qr" -> {
-                        val snap = getSnapshot()
-                        val urls = localWifiAddresses().map { "http://$it:$currentPort" }
-                        writeHttpResponse(
-                            output,
-                            200,
-                            QrHelper.buildQrJson(
-                                userId = snap.userId,
-                                userName = snap.userName,
-                                deviceId = snap.deviceId,
-                                token = snap.pairToken,
-                                urls = urls,
-                                port = currentPort
-                            )
-                        )
-                    }
+                    // There is deliberately no /qr endpoint: the QR payload holds this phone's pairing
+                    // token, and anyone on the same Wi-Fi could have read it.
                     req.method == "GET" && req.path == "/export" -> {
                         onRemotePinged()
                         val snap = getSnapshot()
+                        if (!isPairedPc(req, snap)) {
+                            writeHttpResponse(output, 403, """{"ok":false,"error":"Pairing token required"}""")
+                            return
+                        }
                         val json = JsonCodec.encodeSyncRequest(
                             deviceId = snap.deviceId,
                             data = snap.data,
@@ -151,11 +143,13 @@ class MobileSyncServer(
                         val root = SimpleJson.parseObject(req.body)
                         val reqToken = req.headers["x-sync-token"] ?: (root["Token"] as? String).orEmpty()
 
-                        if (req.path == "/sync") {
-                            if (snap.pairToken.isNotBlank() && reqToken != snap.pairToken) {
-                                writeHttpResponse(output, 403, """{"ok":false,"error":"Invalid QR token"}""")
-                                return
-                            }
+                        // /sync: another device that scanned this phone's QR code (its token).
+                        // /apply: the paired PC pushing its merged list (the PC's token).
+                        val allowed = if (req.path == "/sync") snap.pairToken.isNotBlank() && reqToken == snap.pairToken
+                                      else isPairedPc(req, snap)
+                        if (!allowed) {
+                            writeHttpResponse(output, 403, """{"ok":false,"error":"Invalid QR token"}""")
+                            return
                         }
 
                         val appDataJson = SimpleJson.stringify(root["AppData"])
@@ -203,6 +197,12 @@ class MobileSyncServer(
                 writeHttpResponse(output, 500, SimpleJson.stringify(mapOf("ok" to false, "error" to (e.message ?: "Error"))))
             }
         }
+    }
+
+    // The PC this phone paired with (by scanning its QR code) sends that QR's token with each request.
+    private fun isPairedPc(req: HttpRequestData, snap: WirelessExportSnapshot): Boolean {
+        val token = req.headers["x-sync-token"].orEmpty()
+        return snap.expectedPcToken.isNotBlank() && token == snap.expectedPcToken
     }
 
     private data class HttpRequestData(

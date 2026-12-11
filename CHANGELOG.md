@@ -1,5 +1,23 @@
 # Changelog
 
+## [2.5.0] - 2026-12-11
+
+### Desktop (Windows)
+- **Won tab:** ended giveaways' winners lists are checked for your Steam profile; each prize is listed in coral with a copy button, and the prize column sizes itself to the longest skin name.
+- **Find old giveaways:** a History-tab button searches each creator site once for giveaways back to December 2024 and records finished sites (`ArchivedHosts`); unreadable sites are retried next time. Deep Search no longer does this, so it stays fast.
+- Fixed: the old-giveaway search opened a hidden browser for every guessed date on sites that answer any date with a page, taking hours. Guessed dates now use the same "only if it looks like a giveaway" rule as Deep Search (about 1.5 minutes for 52 sites).
+- History is never trimmed and the History limit setting is removed; ended giveaways in History have no join button.
+- New look: flat rounded buttons, pill tabs with badges, calmer stat cards, a non-overlapping Sync view, larger and brighter text, crisp selected-tab badges.
+- Added creator `thewindoh.club`. Shorter tray message. Project files tidied (`assets/`, `scripts/`, `docs/release-notes/`).
+
+### Android Mobile App (`v2.5.0`)
+- Won tab with full-length skin names and copy button; History tab **Find old giveaways** button with the same fast search; History never trimmed.
+- New look: Settings beside Sync, three-button action row, four compact stat cards, scrolling pill tabs; shorter History and Won subtitles.
+
+### Sync
+- Hardened sync checks; win results merge by the most recently read winners list.
+- Sync keeps the list of sites already searched for old giveaways (joined from both devices, never dropped).
+
 ## [2.4.1] - 2026-11-29
 
 ### Desktop (Windows)

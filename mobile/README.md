@@ -1,4 +1,4 @@
-# SkinClub GW Finder Mobile (Android v2.4.1)
+# SkinClub GW Finder Mobile (Android v2.5.0)
 
 Native Kotlin + Jetpack Compose Android app for **SkinClub GW Finder** — works both standalone on Android (8.0+) and synced wirelessly with the Windows Desktop app.
 

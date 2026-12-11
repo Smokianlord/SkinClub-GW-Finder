@@ -7,6 +7,7 @@ enum class MainTab(val label: String) {
     QUIZZES("Quizzes"),
     JOINED("Joined"),
     HISTORY("History"),
+    WON("Won"),
     LOGS("Logs")
 }
 
@@ -58,6 +59,12 @@ data class GiveawayItem(
     val historySince: String? = null,
     val renderedAt: String? = null,
     val endsAt: String? = null,
+    // Your prize(s) from this giveaway's winners list; "" = list read, not won; null = not read yet.
+    val wonPrize: String? = null,
+    // When the winners list was found on the page (ISO UTC); null while it is not published.
+    val resultsCheckedAt: String? = null,
+    // The Steam identity key the page was last checked for (see WinCheck.identityKey).
+    val winIdentity: String? = null,
     val unreachable: Boolean = false
 )
 
@@ -66,7 +73,9 @@ data class AppData(
     val items: List<GiveawayItem> = emptyList(),
     val quizzes: List<GiveawayItem> = emptyList(),
     val lastScan: String? = null,
-    val lastDeepScan: String? = null
+    val lastDeepScan: String? = null,
+    // Creator sites Deep Search has already looked up two years back (see ScannerEngine.archiveSlugs).
+    val archivedHosts: List<String> = emptyList()
 )
 
 @Immutable
@@ -84,7 +93,9 @@ data class AppSettings(
     val deadlineRecheckMinutes: Int = 30,
     val syncPort: Int = 47821,
     val customSyncUrl: String = "",
-    val wirelessSyncEnabled: Boolean = true
+    val wirelessSyncEnabled: Boolean = true,
+    // Your Steam profile link, SteamID64 or Steam name: ended giveaways' winners lists are checked for it.
+    val steamIdentity: String = ""
 ) {
     fun normalized(): AppSettings = copy(
         refreshMinutes = refreshMinutes.coerceIn(1, 1440),
@@ -97,7 +108,8 @@ data class AppSettings(
         perHostConcurrency = perHostConcurrency.coerceIn(1, 16),
         deadlineRecheckMinutes = deadlineRecheckMinutes.coerceIn(5, 1440),
         syncPort = syncPort.coerceIn(1024, 65535),
-        customSyncUrl = customSyncUrl.trim()
+        customSyncUrl = customSyncUrl.trim(),
+        steamIdentity = steamIdentity.trim().take(200)
     )
 }
 

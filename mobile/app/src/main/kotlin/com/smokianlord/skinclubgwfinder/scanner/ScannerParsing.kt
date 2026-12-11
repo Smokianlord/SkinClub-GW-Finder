@@ -47,8 +47,22 @@ object ScannerParsing {
         """data-giveaway-complete-date\s*=\s*["']\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})\s*["']""",
         RegexOption.IGNORE_CASE
     )
+    // Countdown labels in the languages creator pages use (the desktop app has the same list).
+    // A page whose label was missing here (Arabic, on maherco.club) could never be read as ended.
+    private const val DEADLINE_LABELS =
+        """time\s+to\s+completion|time\s+remaining|remaining\s+time|tiempo\s+restante|tempo\s+restante|""" +
+        """th(?:ờ|o)i\s+gian\s+c(?:ò|o)n\s+l(?:ạ|a)i|deadline|ends?\s+in|ending\s+in|""" +
+        """الوقت\s+المتبقي(?:\s+حتى\s+النهاية)?|(?:bitişe\s+|bitime\s+)?kalan\s+s[üu]re|temps\s+restant|""" +
+        """verbleibende\s+zeit|restzeit|tempo\s+rimanente|pozosta[łl]y\s+czas|осталось\s+времени|оставшееся\s+время"""
+
     private val deadlineLineRegex = Regex(
-        """^[ \t]*(?:time[ \t]+to[ \t]+completion|time[ \t]+remaining|tiempo[ \t]+restante|tempo[ \t]+restante|th(?:ờ|o)i[ \t]+gian[ \t]+c(?:ò|o)n[ \t]+l(?:ạ|a)i|deadline|ends?[ \t]+in|ending[ \t]+in)[ \t]*[:\-]?[ \t]*([^|\r\n]{0,80})[ \t]*$""",
+        """^[ \t]*(?:${DEADLINE_LABELS.replace("\\s", "[ \\t]")})[ \t]*[:\-]?[ \t]*([^|\r\n]{0,80})[ \t]*$""",
+        setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
+    )
+
+    // The label on its own line and the value ("46", "END", "النهاية", ...) on the next one.
+    private val deadlineNextLineRegex = Regex(
+        """^[ \t]*(?:${DEADLINE_LABELS.replace("\\s", "[ \\t]")})[ \t]*[:\-]?[ \t]*\r?\n(?:[ \t]*\r?\n)?[ \t]*([^|\r\n]{1,80})""",
         setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE)
     )
     private val exactEndedValueRegex = Regex(
@@ -280,6 +294,14 @@ object ScannerParsing {
         val next = deadlineNextValueRegex.find(text)
         if (next != null) {
             val raw = Regex("""\s+""").replace(next.groupValues[1], " ").trim()
+            if (exactEndedValueRegex.matches(raw)) return "Ended"
+            val converted = deadlineAsDate(raw)
+            if (converted != "-") return converted
+        }
+        // Any language: a known countdown label alone on a line, its value on the next.
+        for (label in deadlineNextLineRegex.findAll(text)) {
+            val raw = Regex("""\s+""").replace(label.groupValues[1], " ").trim().trim(' ', ':', '|')
+            if (raw.isEmpty() || raw == "-") continue
             if (exactEndedValueRegex.matches(raw)) return "Ended"
             val converted = deadlineAsDate(raw)
             if (converted != "-") return converted

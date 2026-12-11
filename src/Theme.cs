@@ -540,10 +540,10 @@ namespace SkinClubGiveawayDesktop
     // One of the summary tiles above the table (Active, Ending soon, Joined, Cheapest entry).
     public class StatCard : Control
     {
-        private static readonly Font TitleFont = Ui.DisplayFont(8.5F);
+        private static readonly Font TitleFont = Ui.DisplayFont(9.5F);
         private static readonly Font ValueFont = Ui.BoldFont(19F);
-        private static readonly Font DetailFont = new Font("Segoe UI", 8.5F);
-        private const int IconSize = 52;
+        private static readonly Font DetailFont = new Font("Segoe UI", 10F);
+        private const int IconSize = 40;
         private string value = "0", detail = "";
         public string Title { get; set; }
         public Color Accent { get; set; }
@@ -589,19 +589,14 @@ namespace SkinClubGiveawayDesktop
             g.SmoothingMode = SmoothingMode.AntiAlias;
             Rectangle r = new Rectangle(0, 0, Width - 1, Height - 1);
             float iconX = Width - 18 - IconSize / 2f, iconY = Height / 2f;
-            using (GraphicsPath card = Ui.ChamferPath(r, 14))
+            // A calm card: one solid surface, a hairline border and a small accent mark by the title.
+            using (GraphicsPath card = Ui.RoundPath(r, 12))
             {
-                using (LinearGradientBrush fill = new LinearGradientBrush(r, Color.FromArgb(238, Ui.Surface), Color.FromArgb(228, Ui.Mix(Ui.Surface, Accent, 0.16)), 20F))
+                using (SolidBrush fill = new SolidBrush(Color.FromArgb(235, Ui.Mix(Ui.Surface, Accent, 0.05))))
                     g.FillPath(fill, card);
-                GraphicsState clip = g.Save();
-                g.SetClip(card);
-                BackdropArt.Glow(g, new PointF(iconX, iconY), 58, Accent, 80);
-                g.Restore(clip);
-                using (LinearGradientBrush edge = new LinearGradientBrush(r, Color.FromArgb(200, Accent), Color.FromArgb(40, Accent), LinearGradientMode.Horizontal))
-                using (Pen pen = new Pen(edge, 1.2F))
+                using (Pen pen = new Pen(Color.FromArgb(150, Ui.Line), 1F))
                     g.DrawPath(pen, card);
             }
-            using (SolidBrush bar = new SolidBrush(Accent)) g.FillRectangle(bar, 0, 16, 3, Height - 32);
             Icons.DrawCentered(g, Icon, iconX, iconY, IconSize);
 
             // Title, big number and detail as one block, centred vertically, left of the icon.
@@ -611,7 +606,8 @@ namespace SkinClubGiveawayDesktop
             int valueH = TextRenderer.MeasureText(g, "0", ValueFont, new Size(1000, 60), flags).Height;
             int detailH = TextRenderer.MeasureText(g, "A", DetailFont, new Size(1000, 40), flags).Height;
             int top = Math.Max(4, (Height - (titleH + valueH + detailH + 2)) / 2);
-            TextRenderer.DrawText(g, (Title ?? "").ToUpperInvariant(), TitleFont, new Rectangle(18, top, textW, titleH), Ui.Muted, flags);
+            using (SolidBrush dot = new SolidBrush(Accent)) g.FillEllipse(dot, 18, top + titleH / 2 - 3, 6, 6);
+            TextRenderer.DrawText(g, (Title ?? "").ToUpperInvariant(), TitleFont, new Rectangle(30, top, textW - 12, titleH), Ui.Muted, flags);
             TextRenderer.DrawText(g, value, ValueFont, new Rectangle(17, top + titleH, textW, valueH), Ui.Text, flags);
             TextRenderer.DrawText(g, detail, DetailFont, new Rectangle(18, top + titleH + valueH + 2, textW, detailH), Ui.Mix(Accent, Ui.TextSoft, 0.45), flags);
         }

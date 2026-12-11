@@ -42,6 +42,8 @@ object ScColors {
     val PromoText = Color(0xFFAAF5FF)
     val Lime = Color(0xFF48FF60)
     val Gold = Color(0xFFFFCC00)
+    // The Won tab's own color: coral, so it stands apart from History's gold (same as the desktop app).
+    val WonCoral = Color(0xFFFF6A3D)
     val Danger = Color(0xFFFF3D6E)
     val LinkColor = Color(0xFFFF82DE)
     val PrizePink = Color(0xFFFF96E2)
@@ -64,19 +66,9 @@ object ScColors {
 
 @Composable
 fun chamferShape(cutDp: Dp = 8.dp): Shape {
-    val cutPx = with(LocalDensity.current) { cutDp.toPx() }
-    return remember(cutPx) {
-        GenericShape { size, _ ->
-            val c = cutPx.coerceAtMost(minOf(size.width, size.height) / 2f)
-            moveTo(c, 0f)
-            lineTo(size.width, 0f)
-            lineTo(size.width, size.height - c)
-            lineTo(size.width - c, size.height)
-            lineTo(0f, size.height)
-            lineTo(0f, c)
-            close()
-        }
-    }
+    // Buttons, chips and cards use softly rounded corners (they used to have angular cut corners;
+    // the name stays so every caller gets the cleaner look, same as the desktop app).
+    return remember(cutDp) { androidx.compose.foundation.shape.RoundedCornerShape(cutDp * 1.3f) }
 }
 
 @Composable

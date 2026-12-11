@@ -223,11 +223,9 @@ class DataStore(context: Context) {
                 val cleanQuizzes = data.quizzes.filter { it.url.isNotBlank() }
                 data = tagWithUser(data.copy(items = cleanItems, quizzes = cleanQuizzes), userId)
                 val (repaired, wasRepaired) = GiveawayInfo.repairEntryCodes(data)
-                val pruned = pruneOldHistory(repaired, settings.historyLimit)
-                if (wasRepaired || pruned.items.size != data.items.size) {
-                    saveForUser(userId, pruned, settings)
-                }
-                pruned
+                // History is never trimmed: every giveaway found is kept.
+                if (wasRepaired) saveForUser(userId, repaired, settings)
+                repaired
             } catch (e: Exception) {
                 ActivityLog.write("WARN", "Failed reading data.json for $userId, backing up: ${e.message}")
                 val corruptCopy = File(userDir(userId), "data.json.corrupt-${System.currentTimeMillis()}")
@@ -244,7 +242,7 @@ class DataStore(context: Context) {
 
     fun saveForUser(userId: String, data: AppData, settings: AppSettings = loadSettings()): AppData {
         val tagged = tagWithUser(data, userId)
-        val pruned = pruneOldHistory(tagged, settings.historyLimit)
+        val pruned = tagged
         synchronized(fileLock) {
             val dir = userDir(userId)
             val file = dataFileFor(userId)
@@ -367,31 +365,6 @@ class DataStore(context: Context) {
                 )
             }
             return data.copy(items = taggedItems, quizzes = taggedQuizzes)
-        }
-
-        fun pruneOldHistory(data: AppData, historyLimit: Int): AppData {
-            val ended = data.items.filter {
-                !it.joined && it.status.equals("ended", ignoreCase = true)
-            }
-            val keep = HashSet<String>()
-            for (latest in GiveawayInfo.latestPerCreator(ended)) {
-                keep.add(GiveawayInfo.giveawayKey(latest.url))
-            }
-            val slots = maxOf(0, historyLimit - keep.size)
-            ended.filter { !keep.contains(GiveawayInfo.giveawayKey(it.url)) }
-                .sortedWith(
-                    compareByDescending<GiveawayItem> { GiveawayInfo.recency(it) }
-                        .thenBy(String.CASE_INSENSITIVE_ORDER) { it.url }
-                )
-                .take(slots)
-                .forEach { keep.add(GiveawayInfo.giveawayKey(it.url)) }
-
-            val endedSet = ended.map { GiveawayInfo.giveawayKey(it.url) }.toHashSet()
-            val filtered = data.items.filter { item ->
-                val k = GiveawayInfo.giveawayKey(item.url)
-                !(endedSet.contains(k) && !keep.contains(k))
-            }
-            return data.copy(items = filtered)
         }
 
         fun defaultData(): AppData {

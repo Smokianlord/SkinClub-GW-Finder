@@ -46,7 +46,8 @@ namespace SkinClubGiveawayDesktop
             {"Yinger", "yinger.club"}, {"Dona", "thedona.club"}, {"WaffleXD", "wafflecs.club"},
             {"Kryoz", "kryoz.club"}, {"Python", "thepython.club"}, {"JOISPOI24", "joispoi.club"},
             {"Joaco", "joaco.club"}, {"iNoToRiOuS", "inotorious.club"}, {"TCK10", "tck10.club"},
-            {"Karrigan", "karrigan.club"}, {"Theasylum", "theasylum.club"}
+            {"Karrigan", "karrigan.club"}, {"Theasylum", "theasylum.club"},
+            {"Thewindoh", "thewindoh.club"}
         };
 
         private static readonly Dictionary<string, string> CreatorDomains = BuiltInCreators;
@@ -93,9 +94,20 @@ namespace SkinClubGiveawayDesktop
         private static readonly Regex CompleteDateRegex = new Regex(
             @"data-giveaway-complete-date\s*=\s*[""']\s*(\d{1,2})[./-](\d{1,2})[./-](\d{4})\s*[""']",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // Labels of a giveaway's countdown in the languages creator pages use: English, Spanish,
+        // Portuguese, Vietnamese, Arabic (seen on maherco.club), Turkish, French, German, Italian,
+        // Polish, Russian. A page whose label was missing here could never be read as ended.
+        private const string DeadlineLabels =
+            @"time\s+to\s+completion|time\s+remaining|remaining\s+time|tiempo\s+restante|tempo\s+restante|" +
+            @"th(?:ờ|o)i\s+gian\s+c(?:ò|o)n\s+l(?:ạ|a)i|deadline|ends?\s+in|ending\s+in|" +
+            @"الوقت\s+المتبقي(?:\s+حتى\s+النهاية)?|(?:bitişe\s+|bitime\s+)?kalan\s+s[üu]re|temps\s+restant|" +
+            @"verbleibende\s+zeit|restzeit|tempo\s+rimanente|pozosta[łl]y\s+czas|осталось\s+времени|оставшееся\s+время";
         private static readonly Regex DeadlineLineRegex = new Regex(
-            @"^[ \t]*(?:time[ \t]+to[ \t]+completion|time[ \t]+remaining|tiempo[ \t]+restante|tempo[ \t]+restante|th(?:ờ|o)i[ \t]+gian[ \t]+c(?:ò|o)n[ \t]+l(?:ạ|a)i|deadline|ends?[ \t]+in|ending[ \t]+in)[ \t]*[:\-]?[ \t]*([^
-|]{0,80})[ \t]*$",
+            @"^[ \t]*(?:" + DeadlineLabels.Replace(@"\s", @"[ \t]") + @")[ \t]*[:\-]?[ \t]*([^\r\n|]{0,80})[ \t]*$",
+            RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
+        // The label on its own line and the value ("46", "END", "النهاية", ...) on the next one.
+        private static readonly Regex DeadlineNextLineRegex = new Regex(
+            @"^[ \t]*(?:" + DeadlineLabels.Replace(@"\s", @"[ \t]") + @")[ \t]*[:\-]?[ \t]*\r?\n(?:[ \t]*\r?\n)?[ \t]*([^\r\n|]{1,80})",
             RegexOptions.IgnoreCase | RegexOptions.Multiline | RegexOptions.Compiled);
         private static readonly Regex ExactEndedValueRegex = new Regex(
             @"^\s*(?:end|ended|fin|fim|finished|k[eế]t\s*th[uú]c|ket\s*thuc|cerrado|cerrada|terminado|terminada|finalizado|finalizada|encerrado|encerrada|acabou|conclu[ií]do|conclu[ií]da|termin[eé]e?|beendet|ende|bitti|[bB][iİıI][tT][iİıI][sşSŞ]|sona\s+erdi|zako[nń]czon[ey]|завершен[оа]?|завершён|окончен[оа]?|конец|النهاية|انتهى|انتهت|منتهي)\s*[.!]*\s*$",

@@ -41,6 +41,13 @@ namespace SkinClubGiveawayDesktop
         // Quizzes only: when the quiz ends or ended, as an ISO UTC time. Used to order closed quizzes
         // from the most recently ended to the oldest.
         public string EndsAt { get; set; }
+        // Your prize(s) in this giveaway, from its winners list, for example "★ Talon Knife | Fade (Minimal
+        // Wear)". Empty when the list was read and you are not on it; null when it was not read yet.
+        public string WonPrize { get; set; }
+        // When the winners list was found on the page (ISO UTC); null while it has not been published.
+        public string ResultsCheckedAt { get; set; }
+        // The Steam identity (see WinIdentity) the page was last checked for, so a changed one re-checks.
+        public string WinIdentity { get; set; }
         // Set when a check failed to read the page at all; never saved.
         [System.Web.Script.Serialization.ScriptIgnore]
         public bool Unreachable { get; set; }
@@ -55,11 +62,16 @@ namespace SkinClubGiveawayDesktop
         public List<GiveawayItem> Quizzes { get; set; }
         public string LastScan { get; set; }
         public string LastDeepScan { get; set; }
+        // Creator sites already searched for their old giveaways (back to Scanner.ArchiveStart) by the
+        // History tab's "Find old giveaways". Each site is searched once; one with unreadable pages is
+        // left off so the next press tries it again. Deep Search never does this search.
+        public List<string> ArchivedHosts { get; set; }
 
         public AppData()
         {
             Items = new List<GiveawayItem>();
             Quizzes = new List<GiveawayItem>();
+            ArchivedHosts = new List<string>();
         }
     }
 

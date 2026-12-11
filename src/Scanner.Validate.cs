@@ -115,7 +115,9 @@ namespace SkinClubGiveawayDesktop
                     // the expensive rendered fallback when the static response actually looks like
                     // a giveaway, or when the URL came from a real saved/social/manual discovery.
                     bool generatedProbe = string.Equals(c.Source, "domain-probe", StringComparison.OrdinalIgnoreCase) ||
-                        string.Equals(c.Source, "discovered-domain-probe", StringComparison.OrdinalIgnoreCase);
+                        string.Equals(c.Source, "discovered-domain-probe", StringComparison.OrdinalIgnoreCase) ||
+                        // The old-giveaway search guesses dates too; some sites answer any date with a page.
+                        string.Equals(c.Source, "archive-probe", StringComparison.OrdinalIgnoreCase);
                     bool staticGiveawaySignal = !string.Equals(item.Status, "unknown", StringComparison.OrdinalIgnoreCase) ||
                         Regex.IsMatch(html, @"tickets?\s*(?:left|remaining)[^0-9]{0,40}[0-9]+\s*/\s*[0-9]+|time\s*to\s*completion", RegexOptions.IgnoreCase);
                     // An ended page no longer shows the entry code or deposit, so rendering it in a
@@ -199,11 +201,20 @@ namespace SkinClubGiveawayDesktop
                 current.Error = s.Error;
                 current.RenderedAt = s.RenderedAt;
                 current.HistorySince = s.HistorySince;
+                current.WonPrize = s.WonPrize;
+                current.ResultsCheckedAt = s.ResultsCheckedAt;
+                current.WinIdentity = s.WinIdentity;
             }
             // The quiz list is replaced as a whole (the user never edits it).
             if (scanned.Quizzes != null && scanned.Quizzes.Count > 0) live.Quizzes = scanned.Quizzes;
             live.LastScan = scanned.LastScan;
             live.LastDeepScan = scanned.LastDeepScan;
+            if (scanned.ArchivedHosts != null)
+            {
+                if (live.ArchivedHosts == null) live.ArchivedHosts = new List<string>();
+                foreach (string host in scanned.ArchivedHosts)
+                    if (!live.ArchivedHosts.Contains(host, StringComparer.OrdinalIgnoreCase)) live.ArchivedHosts.Add(host);
+            }
         }
 
         // Giveaways saved before the prize pool was recorded, and ended ones (which Refresh does not
@@ -325,7 +336,7 @@ namespace SkinClubGiveawayDesktop
                 {
                     u.Url = CleanDiscoveredUrl(u.Url);
                     if (string.Equals(u.Status, "ended", StringComparison.OrdinalIgnoreCase))
-                        u.HistorySince = DateTime.UtcNow.ToString("o");
+                        u.HistorySince = GiveawayInfo.FirstSeenEnded(u.Url, DateTime.UtcNow).ToString("o");
                     data.Items.Add(u);
                     byUrl[key] = u;
                 }
@@ -364,6 +375,7 @@ namespace SkinClubGiveawayDesktop
                 await FillMissingPrizePoolsAsync(data);
                 phase = "Refresh: reading quizzes";
                 await RefreshQuizzesAsync(data);
+                await CheckWinsAsync(data);
                 data.LastScan = DateTime.UtcNow.ToString("o");
                 DataStore.Save(data);
                 ActivityLog.Write("SCAN", "Refresh complete; " + updates.Length + " pages checked");

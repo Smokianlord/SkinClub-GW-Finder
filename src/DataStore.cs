@@ -70,9 +70,8 @@ namespace SkinClubGiveawayDesktop
                 bool repaired = GiveawayInfo.RepairEntryCodes(data);
                 string beforeRepair = DataFile + ".before-code-repair";
                 if (repaired && !File.Exists(beforeRepair)) File.Copy(DataFile, beforeRepair, false);
-                int previousCount = data.Items.Count;
-                PruneOldHistory(data);
-                if (repaired || normalized || data.Items.Count != previousCount) Save(data);
+                if (data.ArchivedHosts == null) data.ArchivedHosts = new List<string>();
+                if (repaired || normalized) Save(data);
                 return data;
             }
             catch
@@ -85,9 +84,9 @@ namespace SkinClubGiveawayDesktop
             }
         }
 
+        // History is never trimmed: every giveaway found (including old ones from the History tab's one-time search) is kept.
         public static void Save(AppData data)
         {
-            PruneOldHistory(data);
             lock (FileLock)
             {
                 Directory.CreateDirectory(DataDir);
@@ -101,27 +100,6 @@ namespace SkinClubGiveawayDesktop
             }
         }
 
-        private static void PruneOldHistory(AppData data)
-        {
-            if (data == null || data.Items == null) return;
-
-            // History is capped by recency, independently of the current grid sort. Joined and
-            // active entries never count toward the limit, and each creator's newest ended
-            // giveaway is always kept so the History tab can show it.
-            List<GiveawayItem> ended = data.Items.Where(delegate(GiveawayItem item) {
-                return item != null && !item.Joined &&
-                    string.Equals(item.Status, "ended", StringComparison.OrdinalIgnoreCase);
-            }).ToList();
-            HashSet<GiveawayItem> keep = new HashSet<GiveawayItem>(GiveawayInfo.LatestPerCreator(ended));
-            int slots = Math.Max(0, AppSettings.Current.HistoryLimit - keep.Count);
-            foreach (GiveawayItem item in ended
-                .Where(delegate(GiveawayItem x) { return !keep.Contains(x); })
-                .OrderByDescending(GiveawayInfo.Recency)
-                .ThenBy(delegate(GiveawayItem x) { return x.Url ?? ""; }, StringComparer.OrdinalIgnoreCase)
-                .Take(slots))
-                keep.Add(item);
-            data.Items.RemoveAll(delegate(GiveawayItem item) { return ended.Contains(item) && !keep.Contains(item); });
-        }
         private static void ImportOldDataIfPresent()
         {
             if (File.Exists(DataFile)) return;
