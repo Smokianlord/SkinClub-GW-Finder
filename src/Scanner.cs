@@ -75,7 +75,7 @@ namespace SkinClubGiveawayDesktop
         // Ticket labels seen on creator pages (English, Spanish, Portuguese, Vietnamese, Arabic, Turkish)
         // plus a few likely translations. Pages in any other language fall back to TicketGenericRegex.
         private const string TicketLabels =
-            @"tickets?\s*(?:left|remaining|restantes)?|tickets?\s+disponibles|bilhetes?\s+(?:restantes|dispon[ií]veis)|" +
+            @"tickets?\s*(?:left|remaining|restantes)?|(?:boletos|entradas|ingressos|participaciones)\s+(?:restantes|disponibles)|tickets?\s+disponibles|bilhetes?\s+(?:restantes|dispon[ií]veis)|" +
             @"v[eé]\s*(?:c[oò]n\s+l[aạ]i|con\s+lai)|التذاكر\s+المتبقية|kalan\s+bilet(?:ler)?|bilet(?:ler)?\s+kalan|" +
             @"billets?\s+restants|verbleibende\s+tickets|biglietti\s+rimanenti|pozosta[łl]e\s+bilety|осталось\s+билетов|билет(?:ов|ы)?\s+осталось";
         private static readonly Regex TicketLineRegex = new Regex(
@@ -88,7 +88,21 @@ namespace SkinClubGiveawayDesktop
         private static readonly Regex TicketGenericRegex = new Regex(
             @"^[ \t]*[^\d\r\n:/$€£]{3,40}:[ \t]*([\d.,]+)[ \t]*/[ \t]*([\d.,]+)[ \t]*$",
             RegexOptions.Multiline | RegexOptions.Compiled);
-        // Every current creator page carries its exact end in the HTML, whatever its language:
+        // The page design used since December 2026. Its values sit in labelled boxes, so they are read by
+        // their place in the page and not by the label's wording, which differs per language:
+        // <span class="club-metadata__label">boletos restantes</span> <strong class="club-metadata__value">792/1000</strong>
+        private static readonly Regex MetadataRegex = new Regex(
+            @"club-metadata__label[""'][^>]*>([^<]*)</span>\s*<\w+\b([^>]*\bclub-metadata__value\b[^>]*)>([^<]*)<",
+            RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex MetadataTicketRegex = new Regex(@"^([\d.,]+)\s*/\s*([\d.,]+)$", RegexOptions.Compiled);
+        private static readonly Regex MetadataCountRegex = new Regex(@"^\d{1,3}(?:[.,\s]?\d{3})*$", RegexOptions.Compiled);
+        // data-countdown-short="2027-01-07T23:58:00+00:00": the exact end.
+        private static readonly Regex MetadataCountdownRegex = new Regex(@"data-countdown-short\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // The status tag: "live", "red" (closed) or "comming" (the site's spelling: not started yet).
+        private static readonly Regex StatusTagRegex = new Regex(@"club-tag--status-([a-z]+)", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex PrizeLabelRegex = new Regex(
+            @"club-label__text[""'][^>]*>[^<]*?((?:US)?\$\s*[0-9][0-9,.]*|[0-9][0-9,.]*\s*(?:\$|USD))[^<]*<", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // The earlier design carried its exact end in the HTML, whatever its language:
         // <b class="giveaway-timecomplete" data-giveaway-complete-date="13.11.2026" data-giveaway-complete-time="23:59">
         // The visible countdown is filled from this by JavaScript, so no browser is needed to read it.
         private static readonly Regex CompleteDateRegex = new Regex(

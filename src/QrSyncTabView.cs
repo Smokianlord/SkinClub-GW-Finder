@@ -385,7 +385,7 @@ namespace SkinClubGiveawayDesktop
                 string lanIp = WirelessSyncService.LocalIpv4Addresses().FirstOrDefault() ?? "127.0.0.1";
                 if (showingApkQr)
                 {
-                    qrHintLabel.Text = "Phone Camera: Install Mobile v2.5.0\nSame package, preserves existing data";
+                    qrHintLabel.Text = "Phone Camera: Install Mobile v2.5.1\nSame package, preserves existing data";
                     urlLabel.Text = service.BuildApkDownloadUrl() + "\n(click to copy)";
                     qrModeBtn.Text = "Sync QR";
                 }

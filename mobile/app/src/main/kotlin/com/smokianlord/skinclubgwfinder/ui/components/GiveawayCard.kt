@@ -346,10 +346,14 @@ private fun TicketOrPeopleCell(
         return
     }
     val parsed = remember(value) { ScannerParsing.tryTicketNumbers(value) }
+    val people = item.participants?.toLongOrNull()?.let { "%,d".format(java.util.Locale.US, it) + if (it == 1L) " person" else " people" }
     if (value == "-" || parsed == null || parsed.second <= 0L) {
+        // No ticket limit on this giveaway: show how many people take part.
+        val showPeople = value == "-" && people != null
         Text(
-            text = if (value == "-") "–" else value,
-            color = ScColors.Muted,
+            text = if (showPeople) people.orEmpty() else if (value == "-") "–" else value,
+            color = if (showPeople && !ended) ScColors.Text else ScColors.Muted,
+            fontWeight = if (showPeople) FontWeight.Medium else FontWeight.Normal,
             fontSize = 12.5.sp,
             modifier = modifier
         )
@@ -394,6 +398,9 @@ private fun TicketOrPeopleCell(
                         .background(barBrush)
                 )
             }
+        }
+        if (people != null) {
+            Text(text = people, color = ScColors.Muted, fontSize = 11.sp, maxLines = 1)
         }
     }
 }

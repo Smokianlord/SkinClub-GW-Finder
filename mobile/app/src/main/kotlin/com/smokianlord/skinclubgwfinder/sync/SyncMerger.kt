@@ -77,6 +77,21 @@ object SyncMerger {
         )
     }
 
+    /**
+     * Which side has the newer page read. Only a real read counts (readAt): lastChecked also moves when a
+     * check fails or cannot read the numbers, and then old numbers looked newer than fresh ones and
+     * overwrote them. Items without readAt come from versions before 2.5.1. Same rule on the desktop.
+     */
+    internal fun preferRemote(l: GiveawayItem, r: GiveawayItem): Boolean {
+        val lRead = DateUtils.parseInstantUtc(l.readAt)
+        val rRead = DateUtils.parseInstantUtc(r.readAt)
+        if ((lRead != null) != (rRead != null)) return rRead != null
+        if (lRead != null && rRead != null && lRead != rRead) return rRead.isAfter(lRead)
+        val lTime = DateUtils.parseInstantUtc(l.lastChecked) ?: Instant.MIN
+        val rTime = DateUtils.parseInstantUtc(r.lastChecked) ?: Instant.MIN
+        return rTime.isAfter(lTime) || (rTime == lTime && !r.status.equals("unknown", ignoreCase = true) && l.status.equals("unknown", ignoreCase = true))
+    }
+
     private fun mergePair(
         key: String,
         l: GiveawayItem,
@@ -84,9 +99,7 @@ object SyncMerger {
         lEdit: JoinedEditRecord?,
         rEdit: JoinedEditRecord?
     ): GiveawayItem {
-        val lTime = DateUtils.parseInstantUtc(l.lastChecked) ?: Instant.MIN
-        val rTime = DateUtils.parseInstantUtc(r.lastChecked) ?: Instant.MIN
-        val preferRemote = rTime.isAfter(lTime) || (rTime == lTime && !r.status.equals("unknown", ignoreCase = true) && l.status.equals("unknown", ignoreCase = true))
+        val preferRemote = preferRemote(l, r)
 
         val primary = if (preferRemote) r else l
         val secondary = if (preferRemote) l else r
@@ -98,7 +111,10 @@ object SyncMerger {
         }
         val minDep = if (GiveawayInfo.hasValue(primary.minimumDeposit)) primary.minimumDeposit else secondary.minimumDeposit
         val prize = if (GiveawayInfo.hasValue(primary.prizePool)) primary.prizePool else secondary.prizePool
-        val ticket = if (GiveawayInfo.hasValue(primary.ticket)) primary.ticket else secondary.ticket
+        // A running giveaway that was read and has no ticket count really has none: an older count from
+        // the other side must not come back.
+        val noTickets = DateUtils.parseInstantUtc(primary.readAt) != null && primary.status.equals("active", ignoreCase = true)
+        val ticket = if (GiveawayInfo.hasValue(primary.ticket) || noTickets) primary.ticket else secondary.ticket
         val deadline = if (GiveawayInfo.hasValue(primary.deadline)) primary.deadline else secondary.deadline
         val renderedAt = newerIso(primary.renderedAt, secondary.renderedAt)
         val historySince = primary.historySince ?: secondary.historySince
@@ -126,6 +142,7 @@ object SyncMerger {
             creator = primary.creator.ifBlank { secondary.creator },
             status = status,
             ticket = ticket,
+            participants = primary.participants ?: secondary.participants,
             promoCode = promo,
             minimumDeposit = minDep,
             prizePool = prize,

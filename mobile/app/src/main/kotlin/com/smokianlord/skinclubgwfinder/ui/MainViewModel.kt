@@ -198,7 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val active = currentActiveProfile()
             ActivityLog.write(
                 "APP",
-                "Ready (Mobile v2.5.0). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
+                "Ready (Mobile v2.5.1). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
             )
             _uiState.update { it.copy(statusText = "Ready") }
             refreshWirelessServerState()
@@ -689,20 +689,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         viewModelScope.launch {
             val active = currentActiveProfile()
+            val sent = appData
             try {
                 val res = SyncClient.syncWithQrPayload(
                     qr = qr,
                     userId = active.userId,
                     userName = active.displayName,
                     deviceId = syncMeta.deviceId,
-                    localData = appData,
+                    localData = sent,
                     joinedEdits = syncMeta.joinedEdits
                 )
                 val pcLimit = res.pcHistoryLimit
                 if (pcLimit != null && pcLimit > settings.historyLimit) {
                     settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
                 }
-                appData = dataStore.save(res.mergedData, settings)
+                appData = dataStore.save(afterSync(sent, res.mergedData), settings)
                 val nowIso = DateUtils.nowUtcIso()
                 val detail = buildString {
                     append("+${res.addedFromPc} new, ${res.updatedItems} updated, ${res.quizzesCount} quizzes.")
@@ -756,6 +757,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // A scan that finished or a Join made while the sync was on its way must not be undone by its answer.
+    private fun afterSync(sent: AppData, synced: AppData): AppData =
+        if (appData === sent) synced else SyncMerger.merge(appData, synced, syncMeta.joinedEdits, emptyMap()).mergedData
+
     private suspend fun applyWirelessFromRemote(payload: WirelessApplyPayload): WirelessExportSnapshot = syncMutex.withLock {
         val pcLimit = payload.pcHistoryLimit
         if (pcLimit != null && pcLimit > settings.historyLimit) {
@@ -803,7 +808,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             sb.append(GiveawayInfo.giveawayKey(i.url)).append(':')
                 .append(i.joined).append(':')
                 .append(i.joinedUpdatedAt.orEmpty()).append(':')
-                .append(i.lastChecked.orEmpty()).append(';')
+                .append(i.lastChecked.orEmpty()).append(':')
+                .append(i.readAt.orEmpty()).append(';')
         }
         val digest = MessageDigest.getInstance("SHA-256").digest(sb.toString().toByteArray(Charsets.UTF_8))
         return digest.take(8).joinToString("") { "%02x".format(it) }
@@ -833,13 +839,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     statusTone = StatusTone.NORMAL
                 )
             }
+            val sent = appData
             try {
                 // The PC refuses a sync over Wi-Fi without the token from its QR code (only a USB cable is
                 // trusted without one), so send the token saved when this phone last scanned that QR code.
                 val res = SyncClient.syncWithEndpoint(
                     baseUrl = targetUrl,
                     deviceId = syncMeta.deviceId,
-                    localData = appData,
+                    localData = sent,
                     joinedEdits = syncMeta.joinedEdits,
                     userId = active.userId,
                     userName = active.displayName,
@@ -849,7 +856,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (pcLimit != null && pcLimit > settings.historyLimit) {
                     settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
                 }
-                appData = dataStore.save(res.mergedData, settings)
+                appData = dataStore.save(afterSync(sent, res.mergedData), settings)
                 val nowIso = DateUtils.nowUtcIso()
                 val detail = buildString {
                     append("+${res.addedFromPc} new, ${res.updatedItems} updated, ${res.quizzesCount} quizzes.")
@@ -1251,6 +1258,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (at != null && bt != null) {
                     cmp = at.first.compareTo(bt.first)
                     if (cmp == 0) cmp = at.second.compareTo(bt.second)
+                } else {
+                    // Giveaways without a ticket limit: by how many people take part.
+                    val ap = a.participants?.toLongOrNull()
+                    val bp = b.participants?.toLongOrNull()
+                    if ((ap != null) != (bp != null)) return if (ap != null) -1 else 1
+                    if (ap != null && bp != null) cmp = ap.compareTo(bp)
                 }
             }
             sort.column == SortColumn.DEADLINE && isHistory -> {

@@ -908,7 +908,7 @@ namespace SkinClubGiveawayDesktop
             string[] fields = {
                 "Creator","Url","Status","Ticket","PromoCode","MinimumDeposit","PrizePool",
                 "Deadline","LastChecked","Source","Error","Joined","JoinedAt","HistorySince","RenderedAt","EndsAt",
-                "WonPrize","ResultsCheckedAt","WinIdentity"
+                "WonPrize","ResultsCheckedAt","WinIdentity","Participants","ReadAt"
             };
             foreach (string f in fields) item[f] = (raw != null && raw.ContainsKey(f)) ? raw[f] : null;
             if (item["Joined"] == null) item["Joined"] = false;
@@ -1035,6 +1035,19 @@ namespace SkinClubGiveawayDesktop
                 when.Date >= DateTime.Now.Date;
         }
 
+        // Which side has the newer page read. Only a real read counts (ReadAt): LastChecked also moves when
+        // a check fails or cannot read the numbers, and then old numbers looked newer than fresh ones and
+        // overwrote them. Items without ReadAt come from versions before 2.5.1.
+        internal static bool PreferMobile(Dictionary<string, object> p, Dictionary<string, object> m)
+        {
+            DateTime? pRead = ParseUtc(AsStr(p, "ReadAt")), mRead = ParseUtc(AsStr(m, "ReadAt"));
+            if (pRead.HasValue != mRead.HasValue) return mRead.HasValue;
+            if (pRead.HasValue && pRead.Value != mRead.Value) return mRead.Value > pRead.Value;
+            DateTime? pTime = ParseUtc(AsStr(p, "LastChecked")), mTime = ParseUtc(AsStr(m, "LastChecked"));
+            if (mTime.HasValue && (!pTime.HasValue || mTime.Value > pTime.Value)) return true;
+            return mTime == pTime && AsStr(m, "Status") != "unknown" && AsStr(p, "Status") == "unknown";
+        }
+
         private static DictMergeResult MergeDicts(
             Dictionary<string, object> pcData,
             Dictionary<string, object> mobileData,
@@ -1080,18 +1093,20 @@ namespace SkinClubGiveawayDesktop
                     continue;
                 }
 
-                DateTime? pTime = ParseUtc(AsStr(p, "LastChecked"));
-                DateTime? mTime = ParseUtc(AsStr(m, "LastChecked"));
-                bool preferMobile = false;
-                if (mTime.HasValue && (!pTime.HasValue || mTime.Value > pTime.Value)) preferMobile = true;
-                else if (mTime == pTime && AsStr(m, "Status") != "unknown" && AsStr(p, "Status") == "unknown") preferMobile = true;
+                // An entry from another version may lack fields; a missing one must not fail the whole sync.
+                p = NormalizeItem(p);
+                m = NormalizeItem(m);
+                bool preferMobile = PreferMobile(p, m);
 
                 Dictionary<string, object> primary = preferMobile ? m : p;
                 Dictionary<string, object> secondary = preferMobile ? p : m;
                 Dictionary<string, object> outItem = NormalizeItem(primary);
 
-                foreach (string f in new[] { "Ticket", "PromoCode", "MinimumDeposit", "PrizePool", "Deadline" })
-                    if (!HasValue(outItem[f]) && HasValue(secondary[f])) outItem[f] = secondary[f];
+                // A running giveaway that was read and has no ticket count really has none: an older count
+                // from the other side must not come back.
+                bool noTickets = ParseUtc(AsStr(outItem, "ReadAt")).HasValue && AsStr(outItem, "Status") == "active";
+                foreach (string f in new[] { "Ticket", "Participants", "PromoCode", "MinimumDeposit", "PrizePool", "Deadline" })
+                    if (!HasValue(outItem[f]) && secondary.ContainsKey(f) && HasValue(secondary[f]) && !(noTickets && f == "Ticket")) outItem[f] = secondary[f];
                 if (string.IsNullOrWhiteSpace(AsStr(outItem, "Creator"))) outItem["Creator"] = secondary["Creator"];
                 if (string.IsNullOrWhiteSpace(AsStr(outItem, "HistorySince")) && secondary["HistorySince"] != null) outItem["HistorySince"] = secondary["HistorySince"];
                 if (string.IsNullOrWhiteSpace(AsStr(outItem, "RenderedAt")) && secondary["RenderedAt"] != null) outItem["RenderedAt"] = secondary["RenderedAt"];

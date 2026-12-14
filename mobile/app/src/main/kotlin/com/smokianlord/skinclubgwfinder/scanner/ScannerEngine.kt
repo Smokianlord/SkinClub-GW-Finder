@@ -485,6 +485,8 @@ object ScannerEngine {
                 item = item.copy(
                     status = status,
                     ticket = p.ticket,
+                    participants = p.participants,
+                    readAt = if (p.status != "unknown") item.lastChecked else null,
                     promoCode = promo,
                     minimumDeposit = minDep,
                     prizePool = prizePool,
@@ -773,6 +775,19 @@ object ScannerEngine {
                 existing[existingIdx] = cur.copy(lastChecked = u.lastChecked, error = u.error)
                 continue
             }
+            // A check that could not classify the page (a redirect, an error page, an unknown layout) keeps
+            // what is known, as on the desktop: it used to turn a running giveaway into "unknown".
+            if (u.status.equals("unknown", ignoreCase = true) && !cur.status.equals("unknown", ignoreCase = true)) {
+                existing[existingIdx] = cur.copy(
+                    promoCode = if (GiveawayInfo.isEntryCodeFor(u.promoCode, u.url)) u.promoCode else cur.promoCode,
+                    minimumDeposit = if (u.minimumDeposit != "-") u.minimumDeposit else cur.minimumDeposit,
+                    prizePool = if (GiveawayInfo.hasValue(u.prizePool)) u.prizePool else cur.prizePool,
+                    lastChecked = u.lastChecked,
+                    error = u.error,
+                    renderedAt = if (!u.renderedAt.isNullOrBlank()) u.renderedAt else cur.renderedAt
+                )
+                continue
+            }
             val wasEnded = cur.status.equals("ended", ignoreCase = true)
             val nowEnded = u.status.equals("ended", ignoreCase = true)
             val hasFutureDeadline = DateUtils.parseLocalDate(u.deadline)?.let { !it.isBefore(LocalDate.now()) } ?: false
@@ -797,7 +812,11 @@ object ScannerEngine {
             existing[existingIdx] = cur.copy(
                 creator = u.creator,
                 status = nextStatus,
-                ticket = if (u.ticket != "-") u.ticket else cur.ticket,
+                // A running giveaway read without a ticket count has none: an old number kept here looked
+                // freshly checked and was synced over the desktop's. An ended page may drop its count.
+                ticket = if (u.ticket != "-" || nextStatus.equals("active", ignoreCase = true)) u.ticket else cur.ticket,
+                participants = u.participants ?: cur.participants,
+                readAt = u.readAt ?: cur.readAt,
                 promoCode = nextPromo,
                 minimumDeposit = nextMinDep,
                 prizePool = nextPrizePool,
@@ -809,6 +828,13 @@ object ScannerEngine {
                 historySince = nextHistorySince
             )
         }
+    }
+
+    /** True when page read [a] happened after page read [b] (ISO UTC times; null means never read). */
+    private fun isNewerRead(a: String?, b: String?): Boolean {
+        val at = DateUtils.parseInstantUtc(a) ?: return false
+        val bt = DateUtils.parseInstantUtc(b) ?: return true
+        return at.isAfter(bt)
     }
 
     fun applyScanResults(live: AppData, scanned: AppData): AppData {
@@ -826,12 +852,21 @@ object ScannerEngine {
                 mergedItems.add(s)
                 byKey[k] = mergedItems.lastIndex
             } else {
-                val cur = mergedItems[idx]
+                val live0 = mergedItems[idx]
+                val cur = if (s.resultsCheckedAt != null || live0.resultsCheckedAt == null)
+                    live0.copy(wonPrize = s.wonPrize, resultsCheckedAt = s.resultsCheckedAt, winIdentity = s.winIdentity) else live0
+                // A sync that arrived while the scan ran may have brought a newer read of this page.
+                if (isNewerRead(cur.readAt, s.readAt)) {
+                    mergedItems[idx] = cur
+                    continue
+                }
                 mergedItems[idx] = cur.copy(
                     creator = s.creator,
                     url = s.url,
                     status = s.status,
                     ticket = s.ticket,
+                    participants = s.participants,
+                    readAt = s.readAt,
                     promoCode = s.promoCode,
                     minimumDeposit = s.minimumDeposit,
                     prizePool = if (GiveawayInfo.hasValue(s.prizePool)) s.prizePool else cur.prizePool,
@@ -840,10 +875,7 @@ object ScannerEngine {
                     source = s.source,
                     error = s.error,
                     renderedAt = s.renderedAt,
-                    historySince = s.historySince,
-                    wonPrize = s.wonPrize,
-                    resultsCheckedAt = s.resultsCheckedAt,
-                    winIdentity = s.winIdentity
+                    historySince = s.historySince
                 )
             }
         }

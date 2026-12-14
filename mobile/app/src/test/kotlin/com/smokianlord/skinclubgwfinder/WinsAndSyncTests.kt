@@ -52,6 +52,41 @@ class WinsAndSyncTests {
     }
 
     @Test
+    fun newPageDesign_isReadInEveryLanguage() {
+        val es = ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-live\">Activos</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tiempo restante</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\" data-day=\"D\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">boletos restantes</span> <strong class=\"club-metadata__value\">792/1000</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participantes</span> <strong class=\"club-metadata__value\">27</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">bolsa de premios del sorteo \$2,500</span></div>")
+        assertEquals(listOf("active", "792 / 1000", "27", "JAN 7, 2099", "2,500$"), listOf(es.status, es.ticket, es.participants, es.deadline, es.prizePool))
+        // No ticket limit: active, participants, and no invented tickets.
+        val pt = ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-live\">ao vivo</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tempo restante</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\" data-day=\"D\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participantes</span> <strong class=\"club-metadata__value\">1,204</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">prêmio total do sorteio \$2,000</span></div><p>Max 40 tickets: 5/40 per person</p>")
+        assertEquals(listOf("active", "-", "1204", "2,000$"), listOf(pt.status, pt.ticket, pt.participants, pt.prizePool))
+        // Closed with tickets left is ended; only rows with a prize are winners.
+        val arPage = "<div class=\"club-tag club-tag--status-red\">مغلقة</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">التذاكر المتبقية</span> <strong class=\"club-metadata__value\">631/1000</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">المشاركون</span> <strong class=\"club-metadata__value\">58</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">مجموع جوائز السحب \$2,000</span></div><div class=\"club-table__row\" role=\"row\" data-search-row=\"Finding Dori\"><div class=\"club-table__cell\" role=\"cell\">1</div><div class=\"club-table__cell\" role=\"cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><div class=\"club-text-14-medium club-dotted-1\">Finding Dori</div></a></div><div class=\"club-table__cell\" role=\"cell\"><div class=\"club-skin-in-table\"><img src=\"a.png\"></div><div class=\"club-text-14-medium club-color-white\">★ Skeleton Knife</div><div class=\"club-text-14-600 club-color-primary\">Doppler (Factory New) Phase 2</div></div><div class=\"club-table__cell\" role=\"cell\"></div></div><div class=\"club-table__row\" role=\"row\" data-search-row=\"Just Joined\"><div class=\"club-table__cell\" role=\"cell\">2</div><div class=\"club-table__cell\" role=\"cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000001\"><div class=\"club-text-14-medium club-dotted-1\">Just Joined</div></a></div><div class=\"club-table__cell\" role=\"cell\"></div><div class=\"club-table__cell\" role=\"cell\"></div></div><div class=\"club-table__row\" role=\"row\" data-search-row=\"Five Tickets\"><div class=\"club-table__cell\" role=\"cell\">3</div><div class=\"club-table__cell\" role=\"cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000002\"><div class=\"club-text-14-medium club-dotted-1\">Five Tickets</div></a></div><div class=\"club-table__cell\" role=\"cell\"><div class=\"club-text-14-medium\">5</div></div><div class=\"club-table__cell\" role=\"cell\"></div></div>"
+        val ar = ScannerParsing.parsePage(arPage)
+        assertEquals(listOf("ended", "Ended", "631 / 1000", "58"), listOf(ar.status, ar.deadline, ar.ticket, ar.participants))
+        val won = WinCheck.parseWinners(arPage).single()
+        assertEquals(WinCheck.Winner("76561190000000042", null, "Finding Dori", "★ Skeleton Knife | Doppler (Factory New) Phase 2"), won)
+        assertEquals("unknown", ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-comming\">soon</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">500/500</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">giveaway prize pool \$500</span></div>").status)
+    }
+
+    @Test
+    fun sync_newestRealReadWins_notTheNewestAttempt() {
+        val early = "2026-12-14T03:06:00Z"; val mid = "2026-12-14T12:00:00Z"; val late = "2026-12-14T15:09:00Z"
+        fun side(ticket: String, people: String?, read: String?, tried: String) = AppData(items = listOf(GiveawayItem(creator = "T",
+            url = "https://tarifa.club/011226/", status = "active", ticket = ticket, participants = people, deadline = "DEC 31, 2099", readAt = read, lastChecked = tried)))
+        fun sync(a: AppData, b: AppData) = SyncMerger.merge(a, b).mergedData.items.single()
+        val fresh = side("383 / 1000", "46", mid, mid)
+        val stale = side("585 / 1000", "30", early, late)
+        for (m in listOf(sync(fresh, stale), sync(stale, fresh))) {
+            assertEquals(listOf("383 / 1000", "46", mid), listOf(m.ticket, m.participants, m.readAt))
+        }
+        assertEquals("383 / 1000", sync(side("585 / 1000", null, null, late), fresh).ticket) // older app version
+        assertEquals("-", sync(side("-", "46", mid, mid), stale).ticket)                     // page has no tickets any more
+        // A scan that finishes after a sync does not undo the sync's newer number.
+        assertEquals("383 / 1000", ScannerEngine.applyScanResults(fresh, side("585 / 1000", "30", early, early)).items.single().ticket)
+        val back = JsonCodec.decodeAppData(JsonCodec.encodeAppData(fresh)).items.single()
+        assertEquals(listOf("46", mid), listOf(back.participants, back.readAt))
+    }
+
+    @Test
     fun arabicCountdownThatSaysTheEnd_isEnded() {
         val p = ScannerParsing.parsePage(
             "<html><body><div>التذاكر المتبقية:</div><div>631 / 1000</div>" +

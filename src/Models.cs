@@ -26,12 +26,17 @@ namespace SkinClubGiveawayDesktop
         public string Url { get; set; }
         public string Status { get; set; }
         public string Ticket { get; set; }
+        // How many people take part, for example "27"; null when the page does not say.
+        public string Participants { get; set; }
         public string PromoCode { get; set; }
         public string MinimumDeposit { get; set; }
         // Total value of the giveaway's prizes in USD, for example "1,000$"; "-" or empty when unknown.
         public string PrizePool { get; set; }
         public string Deadline { get; set; }
         public string LastChecked { get; set; }
+        // When the page was last really read as a giveaway (ISO UTC). LastChecked also moves when a check
+        // fails, so it must not decide which device has the newer numbers: sync compares ReadAt.
+        public string ReadAt { get; set; }
         public string Source { get; set; }
         public string Error { get; set; }
         public bool Joined { get; set; }
@@ -99,6 +104,7 @@ namespace SkinClubGiveawayDesktop
         public string Deadline;
         public int? Remaining;
         public int? Total;
+        public string Participants = "-";
     }
 
     public class RenderedFields

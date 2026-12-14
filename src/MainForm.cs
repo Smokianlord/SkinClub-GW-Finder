@@ -1111,6 +1111,14 @@ namespace SkinClubGiveawayDesktop
             return item != null && string.Equals(item.Status, "ended", StringComparison.OrdinalIgnoreCase) ? Ui.Muted : TextColor;
         }
 
+        // "27 people", "1 person", or null when the page did not say.
+        internal static string ParticipantsText(GiveawayItem item)
+        {
+            long count;
+            if (item == null || !long.TryParse(item.Participants, out count)) return null;
+            return count.ToString("N0", System.Globalization.CultureInfo.InvariantCulture) + (count == 1 ? " person" : " people");
+        }
+
         private void DrawCopyIcon(Graphics g, Rectangle r, bool hot, bool rowHot)
         {
             if (hot)
@@ -1229,17 +1237,27 @@ namespace SkinClubGiveawayDesktop
                             TextRenderer.DrawText(g, value, numberFont, text, ended ? Ui.Muted : TextColor, Ui.Single);
                             break;
                         }
+                        string people = ParticipantsText(item);
                         if (missing || !TryTicketNumbers(value, out remaining, out total) || total <= 0)
                         {
+                            // No ticket limit on this giveaway: show how many people take part.
+                            if (missing && people != null)
+                            {
+                                TextRenderer.DrawText(g, people, numberFont, text, ended ? Ui.Muted : TextColor, Ui.Single);
+                                break;
+                            }
                             TextRenderer.DrawText(g, missing ? "–" : value, cellFont, text, Ui.Muted, Ui.Single);
                             break;
                         }
                         // Remaining tickets as a neon bar under the numbers.
                         Color tone = TicketColor(item);
-                        Rectangle numbers = new Rectangle(text.X, cb.Y + 8, text.Width, 24);
+                        int lift = people == null ? 0 : 5; // room for the participants line
+                        Rectangle numbers = new Rectangle(text.X, cb.Y + 8 - lift, text.Width, 24 - lift);
                         TextRenderer.DrawText(g, value, numberFont, numbers, tone, Ui.Single);
                         int barX = text.X, barW = Math.Max(20, Math.Min(132, text.Width - 4));
-                        int barY = cb.Y + 36;
+                        int barY = cb.Y + 36 - lift * 2;
+                        if (people != null)
+                            TextRenderer.DrawText(g, people, smallFont, new Rectangle(text.X, cb.Y + 34, text.Width, 18), Ui.Muted, Ui.Single);
                         using (GraphicsPath track = Ui.ChamferPath(new Rectangle(barX, barY, barW, 6), 3))
                         using (SolidBrush b = new SolidBrush(Color.FromArgb(200, 10, 8, 26))) g.FillPath(b, track);
                         int fillW = (int)Math.Round(barW * Math.Min(1.0, (double)remaining / total));
@@ -1646,6 +1664,14 @@ namespace SkinClubGiveawayDesktop
                 {
                     cmp = ar.CompareTo(br);
                     if (cmp == 0) cmp = at.CompareTo(bt);
+                }
+                else
+                {
+                    // Giveaways without a ticket limit: by how many people take part.
+                    long ap, bp;
+                    bool apOk = long.TryParse(a.Participants, out ap), bpOk = long.TryParse(b.Participants, out bp);
+                    if (apOk != bpOk) return apOk ? -1 : 1;
+                    if (apOk) cmp = ap.CompareTo(bp);
                 }
             }
             else if (string.Equals(sortColumn, "Deadline", StringComparison.OrdinalIgnoreCase) && showingHistory)
@@ -2164,7 +2190,7 @@ namespace SkinClubGiveawayDesktop
                     if (i == null) continue;
                     clone.Items.Add(new GiveawayItem
                     {
-                        Creator = i.Creator, Url = i.Url, Status = i.Status, Ticket = i.Ticket, PromoCode = i.PromoCode,
+                        Creator = i.Creator, Url = i.Url, Status = i.Status, Ticket = i.Ticket, Participants = i.Participants, ReadAt = i.ReadAt, PromoCode = i.PromoCode,
                         MinimumDeposit = i.MinimumDeposit, PrizePool = i.PrizePool, Deadline = i.Deadline, LastChecked = i.LastChecked, Source = i.Source,
                         Error = i.Error, Joined = i.Joined, JoinedAt = i.JoinedAt, HistorySince = i.HistorySince, RenderedAt = i.RenderedAt,
                         WonPrize = i.WonPrize, ResultsCheckedAt = i.ResultsCheckedAt, WinIdentity = i.WinIdentity

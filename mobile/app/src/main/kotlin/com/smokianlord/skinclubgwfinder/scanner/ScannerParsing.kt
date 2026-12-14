@@ -26,7 +26,7 @@ object ScannerParsing {
     private val blankLinesRegex = Regex("""\n\s*\n+""")
 
     private const val TICKET_LABELS =
-        """tickets?\s*(?:left|remaining|restantes)?|tickets?\s+disponibles|bilhetes?\s+(?:restantes|dispon[ií]veis)|""" +
+        """tickets?\s*(?:left|remaining|restantes)?|(?:boletos|entradas|ingressos|participaciones)\s+(?:restantes|disponibles)|tickets?\s+disponibles|bilhetes?\s+(?:restantes|dispon[ií]veis)|""" +
         """v[eé]\s*(?:c[oò]n\s+l[aạ]i|con\s+lai)|التذاكر\s+المتبقية|kalan\s+bilet(?:ler)?|bilet(?:ler)?\s+kalan|""" +
         """billets?\s+restants|verbleibende\s+tickets|biglietti\s+rimanenti|pozosta[łl]e\s+bilety|осталось\s+билетов|билет(?:ов|ы)?\s+осталось"""
 
@@ -41,6 +41,24 @@ object ScannerParsing {
     private val ticketGenericRegex = Regex(
         """^[ \t]*[^\d\r\n:/${'$'}€£]{3,40}:[ \t]*([\d.,]+)[ \t]*/[ \t]*([\d.,]+)[ \t]*$""",
         RegexOption.MULTILINE
+    )
+
+    // The page design used since December 2026 (the desktop app reads it the same way). Its values sit in
+    // labelled boxes, so they are read by their place and not by the label's wording, which differs per language:
+    // <span class="club-metadata__label">boletos restantes</span> <strong class="club-metadata__value">792/1000</strong>
+    private val metadataRegex = Regex(
+        """club-metadata__label["'][^>]*>([^<]*)</span>\s*<\w+\b([^>]*\bclub-metadata__value\b[^>]*)>([^<]*)<""",
+        RegexOption.IGNORE_CASE
+    )
+    private val metadataTicketRegex = Regex("""^([\d.,]+)\s*/\s*([\d.,]+)$""")
+    private val metadataCountRegex = Regex("""^\d{1,3}(?:[.,\s]?\d{3})*$""")
+    // data-countdown-short="2027-01-07T23:58:00+00:00": the exact end.
+    private val metadataCountdownRegex = Regex("""data-countdown-short\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
+    // The status tag: "live", "red" (closed) or "comming" (the site's spelling: not started yet).
+    private val statusTagRegex = Regex("""club-tag--status-([a-z]+)""", RegexOption.IGNORE_CASE)
+    private val prizeLabelRegex = Regex(
+        """club-label__text["'][^>]*>[^<]*?((?:US)?[$]\s*[0-9][0-9,.]*|[0-9][0-9,.]*\s*(?:[$]|USD))[^<]*<""",
+        RegexOption.IGNORE_CASE
     )
 
     private val completeDateRegex = Regex(
@@ -424,7 +442,7 @@ object ScannerParsing {
 
     fun prizePoolFromHtml(html: String?): String {
         if (html.isNullOrEmpty()) return "-"
-        val m = prizePoolMarkupRegex.find(html)
+        val m = prizeLabelRegex.find(html) ?: prizePoolMarkupRegex.find(html)
         var amount = if (m != null) HtmlEntities.decode(m.groupValues[1]) else null
         if (amount == null || !Regex("[0-9]").containsMatchIn(amount)) {
             val t = prizePoolTextRegex.find(htmlToText(html))
@@ -549,9 +567,40 @@ object ScannerParsing {
         return DateUtils.formatDisplayDateUpper(end) to end.isBefore(today)
     }
 
+    /** What the current page design states in its header boxes (see metadataRegex). */
+    class PageMetadata(val ticket: MatchResult?, val participants: String?, val status: String, val end: java.time.OffsetDateTime?)
+
+    /** Null when the page does not use this design. */
+    fun readMetadata(html: String): PageMetadata? {
+        var ticket: MatchResult? = null
+        var participants: String? = null
+        var end: java.time.OffsetDateTime? = null
+        var found = false
+        for (box in metadataRegex.findAll(html)) {
+            found = true
+            val value = HtmlEntities.decode(box.groupValues[3]).trim()
+            if (end == null) {
+                end = metadataCountdownRegex.find(box.groupValues[2])?.let {
+                    try { java.time.OffsetDateTime.parse(it.groupValues[1].trim()) } catch (_: Exception) { null }
+                }
+            }
+            val pair = metadataTicketRegex.find(value)
+            if (pair != null) {
+                if (ticket == null) ticket = pair
+            } else if (participants == null && metadataCountRegex.matches(value)) {
+                participants = value.filter { it.isDigit() }
+            }
+        }
+        if (!found) return null
+        return PageMetadata(ticket, participants, statusTagRegex.find(html)?.groupValues?.get(1)?.lowercase().orEmpty(), end)
+    }
+
     fun parsePage(html: String): ParseResult {
         val text = htmlToText(html)
-        val tm = ticketLineRegex.find(text)
+        val page = readMetadata(html)
+        // On the current design a giveaway without a ticket box has no ticket limit; its other numbers
+        // (tickets per person, rules text) must not be taken for one.
+        val tm = if (page != null) page.ticket else ticketLineRegex.find(text)
             ?: ticketFallbackRegex.find(text)
             ?: ticketGenericRegex.find(text)
 
@@ -569,8 +618,18 @@ object ScannerParsing {
         var explicitEnded = false
         var hasLiveDeadlineSignal = false
 
-        val completeDate = tryCompleteDate(html, LocalDate.now())
-        val visibleDeadline = if (completeDate != null) {
+        val notStarted = page?.status == "comming"
+        val completeDate = if (page == null) tryCompleteDate(html, LocalDate.now()) else null
+        val visibleDeadline = if (page != null) {
+            val end = page.end
+            when {
+                page.status == "red" || (end != null && !notStarted && !end.toInstant().isAfter(java.time.Instant.now())) -> "Ended"
+                notStarted -> "-"
+                // The day as the page itself shows it.
+                end != null -> DateUtils.formatDisplayDateUpper(end.toLocalDate())
+                else -> "-"
+            }
+        } else if (completeDate != null) {
             if (completeDate.second) "Ended" else completeDate.first
         } else {
             val fromTimer = deadlineFromRenderedCompletionText(text)
@@ -586,6 +645,7 @@ object ScannerParsing {
                 hasLiveDeadlineSignal = true
                 deadline = visibleDeadline
             }
+            page != null -> hasLiveDeadlineSignal = page.status == "live"
             else -> {
                 if (timeToCompletionLabelRegex.containsMatchIn(text)) {
                     hasLiveDeadlineSignal = true
@@ -602,6 +662,7 @@ object ScannerParsing {
         val soldOut = remaining != null && remaining <= 0
         val hasTickets = remaining != null && remaining > 0
         val status = when {
+            notStarted -> "unknown"
             explicitEnded || soldOut -> "ended"
             hasTickets || hasLiveDeadlineSignal -> "active"
             else -> "unknown"
@@ -615,7 +676,8 @@ object ScannerParsing {
             prizePool = prizePoolFromHtml(html),
             deadline = if (explicitEnded) "Ended" else deadline,
             remaining = remaining,
-            total = total
+            total = total,
+            participants = page?.participants
         )
     }
 

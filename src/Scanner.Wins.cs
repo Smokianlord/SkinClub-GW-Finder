@@ -25,6 +25,8 @@ namespace SkinClubGiveawayDesktop
     // A creator page lists the people in a table. While the giveaway runs, the rows are participants
     // and their tickets; once it has been drawn, each row is a winner with a link to their Steam
     // profile and the prize they won. Rows that carry a prize are wins; nothing else is.
+    // Since December 2026 the table is made of <div class="club-table__row"> rows and a prize has the
+    // skin's picture (club-skin-in-table); ended pages also list everyone else, without a prize.
     public static partial class Scanner
     {
         private static readonly Regex TableRowRegex = new Regex(@"<tr\b[^>]*>(.*?)</tr>",
@@ -34,6 +36,9 @@ namespace SkinClubGiveawayDesktop
         private static readonly Regex WinnerNickRegex = new Regex(@"nick-name-el__text[""'][^>]*>(.*?)</div>",
             RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
         private static readonly Regex PrizeTitleRegex = new Regex(@"prize-t-area-el-(?:main|sub)-title[""'][^>]*>(.*?)</div>",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex DivRowRegex = new Regex(@"<div\b[^>]*\bclub-table__row\b[^>]*>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        private static readonly Regex CellTextRegex = new Regex(@"<div\b[^>]*\bclub-text-14[^>]*>(.*?)</div>",
             RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
         private static readonly Regex TagRegex = new Regex(@"<[^>]+>", RegexOptions.Compiled);
         private static readonly Regex SteamId64Regex = new Regex(@"^(7656\d{13})$", RegexOptions.Compiled);
@@ -46,7 +51,8 @@ namespace SkinClubGiveawayDesktop
 
         public static List<GiveawayWinner> ParseWinners(string html)
         {
-            List<GiveawayWinner> winners = new List<GiveawayWinner>();
+            List<GiveawayWinner> winners = ParseDivWinners(html);
+            if (winners.Count > 0) return winners;
             if (string.IsNullOrEmpty(html) || html.IndexOf("nick-name-el", StringComparison.OrdinalIgnoreCase) < 0) return winners;
             foreach (Match row in TableRowRegex.Matches(html))
             {
@@ -58,14 +64,46 @@ namespace SkinClubGiveawayDesktop
                 if (titles.Count == 0) continue; // a participant, not a winner
 
                 GiveawayWinner w = new GiveawayWinner();
-                Match profile = WinnerProfileRegex.Match(cells);
-                if (profile.Success)
-                {
-                    string value = WebUtility.UrlDecode(profile.Groups[2].Value);
-                    if (string.Equals(profile.Groups[1].Value, "profiles", StringComparison.OrdinalIgnoreCase)) w.SteamId = value;
-                    else w.Vanity = value;
-                }
+                SetProfile(w, WinnerProfileRegex.Match(cells));
                 Match nick = WinnerNickRegex.Match(cells);
+                w.Nickname = nick.Success ? CleanText(nick.Groups[1].Value) : "";
+                w.Prize = FormatPrize(titles);
+                winners.Add(w);
+            }
+            return winners;
+        }
+
+        private static void SetProfile(GiveawayWinner w, Match profile)
+        {
+            if (!profile.Success) return;
+            string value = WebUtility.UrlDecode(profile.Groups[2].Value);
+            if (string.Equals(profile.Groups[1].Value, "profiles", StringComparison.OrdinalIgnoreCase)) w.SteamId = value;
+            else w.Vanity = value;
+        }
+
+        private static List<GiveawayWinner> ParseDivWinners(string html)
+        {
+            List<GiveawayWinner> winners = new List<GiveawayWinner>();
+            if (string.IsNullOrEmpty(html) || html.IndexOf("club-skin-in-table", StringComparison.OrdinalIgnoreCase) < 0) return winners;
+            MatchCollection rows = DivRowRegex.Matches(html);
+            for (int n = 0; n < rows.Count; n++)
+            {
+                int from = rows[n].Index + rows[n].Length;
+                int to = n + 1 < rows.Count ? rows[n + 1].Index : html.Length;
+                string row = html.Substring(from, to - from);
+                int skin = row.IndexOf("club-skin-in-table", StringComparison.OrdinalIgnoreCase);
+                if (skin < 0) continue; // took part, won nothing
+                // The prize cell ends where the next cell starts (after the last row the page goes on).
+                int end = row.IndexOf("club-table__cell", skin, StringComparison.OrdinalIgnoreCase);
+                string prizeCell = end < 0 ? row.Substring(skin, Math.Min(4000, row.Length - skin)) : row.Substring(skin, end - skin);
+                List<string> titles = CellTextRegex.Matches(prizeCell).Cast<Match>()
+                    .Select(delegate(Match m) { return CleanText(m.Groups[1].Value); })
+                    .Where(delegate(string t) { return t.Length > 0; }).ToList();
+                Match profile = WinnerProfileRegex.Match(row, 0, skin);
+                if (titles.Count == 0 || !profile.Success) continue;
+                GiveawayWinner w = new GiveawayWinner();
+                SetProfile(w, profile);
+                Match nick = CellTextRegex.Match(row, profile.Index, skin - profile.Index);
                 w.Nickname = nick.Success ? CleanText(nick.Groups[1].Value) : "";
                 w.Prize = FormatPrize(titles);
                 winners.Add(w);

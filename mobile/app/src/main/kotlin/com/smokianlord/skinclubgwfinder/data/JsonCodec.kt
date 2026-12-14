@@ -233,11 +233,13 @@ object JsonCodec {
         url = map.strOr("Url", ""),
         status = map.strOr("Status", "unknown"),
         ticket = map.strOr("Ticket", "-"),
+        participants = map.str("Participants"),
         promoCode = map.strOr("PromoCode", "-"),
         minimumDeposit = map.strOr("MinimumDeposit", "-"),
         prizePool = map.strOr("PrizePool", "-"),
         deadline = map.strOr("Deadline", "-"),
         lastChecked = map.str("LastChecked"),
+        readAt = map.str("ReadAt"),
         source = map.str("Source"),
         error = map.str("Error"),
         joined = map.boolOr("Joined", false),
@@ -259,11 +261,13 @@ object JsonCodec {
         m["Url"] = item.url
         m["Status"] = item.status
         m["Ticket"] = item.ticket
+        m["Participants"] = item.participants
         m["PromoCode"] = item.promoCode
         m["MinimumDeposit"] = item.minimumDeposit
         m["PrizePool"] = item.prizePool
         m["Deadline"] = item.deadline
         m["LastChecked"] = item.lastChecked
+        m["ReadAt"] = item.readAt
         m["Source"] = item.source
         m["Error"] = item.error
         m["Joined"] = item.joined

@@ -435,7 +435,8 @@ namespace SkinClubGiveawayDesktop
         internal static string PrizePoolFromHtml(string html)
         {
             if (string.IsNullOrEmpty(html)) return "-";
-            Match m = PrizePoolMarkupRegex.Match(html);
+            Match m = PrizeLabelRegex.Match(html);
+            if (!m.Success) m = PrizePoolMarkupRegex.Match(html);
             string amount = m.Success ? WebUtility.HtmlDecode(m.Groups[1].Value) : null;
             if (amount == null || !Regex.IsMatch(amount, @"[0-9]"))
             {
@@ -596,15 +597,58 @@ namespace SkinClubGiveawayDesktop
             return true;
         }
 
+        // What the current page design states in its header boxes (see MetadataRegex).
+        internal class PageMetadata
+        {
+            public bool Found;                 // the page uses this design
+            public Match Ticket = Match.Empty; // remaining / total
+            public string Participants = "-";
+            public string Status = "";         // "live", "red", "comming" or another tag
+            public DateTimeOffset? End;
+        }
+
+        internal static PageMetadata ReadMetadata(string html)
+        {
+            PageMetadata page = new PageMetadata();
+            if (string.IsNullOrEmpty(html)) return page;
+            foreach (Match box in MetadataRegex.Matches(html))
+            {
+                page.Found = true;
+                string value = WebUtility.HtmlDecode(box.Groups[3].Value).Trim();
+                Match countdown = MetadataCountdownRegex.Match(box.Groups[2].Value);
+                DateTimeOffset end;
+                if (countdown.Success && !page.End.HasValue && DateTimeOffset.TryParse(countdown.Groups[1].Value,
+                    System.Globalization.CultureInfo.InvariantCulture, System.Globalization.DateTimeStyles.AssumeUniversal, out end))
+                    page.End = end;
+                Match ticket = MetadataTicketRegex.Match(value);
+                if (ticket.Success) { if (!page.Ticket.Success) page.Ticket = ticket; }
+                else if (page.Participants == "-" && MetadataCountRegex.IsMatch(value))
+                    page.Participants = Regex.Replace(value, @"\D", "");
+            }
+            if (page.Found)
+            {
+                Match tag = StatusTagRegex.Match(html);
+                if (tag.Success) page.Status = tag.Groups[1].Value.ToLowerInvariant();
+            }
+            return page;
+        }
+
         public static ParseResult ParsePage(string html)
         {
             string text = HtmlToText(html);
 
             int? remaining = null;
             int? total = null;
-            Match tm = TicketLineRegex.Match(text);
-            if (!tm.Success) tm = TicketFallbackRegex.Match(text);
-            if (!tm.Success) tm = TicketGenericRegex.Match(text);
+            PageMetadata page = ReadMetadata(html);
+            // On the current design a giveaway without a ticket box has no ticket limit; its other numbers
+            // (tickets per person, rules text) must not be taken for one.
+            Match tm = page.Ticket;
+            if (!page.Found)
+            {
+                tm = TicketLineRegex.Match(text);
+                if (!tm.Success) tm = TicketFallbackRegex.Match(text);
+                if (!tm.Success) tm = TicketGenericRegex.Match(text);
+            }
             if (tm.Success)
             {
                 remaining = ParseInt(tm.Groups[1].Value);
@@ -627,7 +671,17 @@ namespace SkinClubGiveawayDesktop
             // current visible timer format before any legacy parser.
             string visibleDeadline;
             bool completeEnded;
-            if (TryCompleteDate(html, DateTime.Now.Date, out visibleDeadline, out completeEnded))
+            bool notStarted = false;
+            if (page.Found)
+            {
+                visibleDeadline = "-";
+                if (page.Status == "red" || (page.End.HasValue && page.End.Value.UtcDateTime <= DateTime.UtcNow && page.Status != "comming")) visibleDeadline = "Ended";
+                else if (page.Status == "comming") notStarted = true;
+                // The day as the page itself shows it.
+                else if (page.End.HasValue) visibleDeadline = page.End.Value.ToString("MMM d, yyyy", System.Globalization.CultureInfo.InvariantCulture).ToUpperInvariant();
+                else if (page.Status == "live") hasLiveDeadlineSignal = true;
+            }
+            else if (TryCompleteDate(html, DateTime.Now.Date, out visibleDeadline, out completeEnded))
             {
                 if (completeEnded) visibleDeadline = "Ended";
             }
@@ -646,9 +700,9 @@ namespace SkinClubGiveawayDesktop
                 hasLiveDeadlineSignal = true;
                 deadline = visibleDeadline;
             }
-            else
+            else if (!page.Found)
             {
-                // On the current SkinClub layout the visible completion value is injected
+                // On an earlier SkinClub layout the visible completion value is injected
                 // by JavaScript. If the static page already contains the timer label, do
                 // NOT trust hidden endTime/deadline/remainingTime values: some of those
                 // belong to unrelated page state and were the source of the wrong dates.
@@ -671,7 +725,8 @@ namespace SkinClubGiveawayDesktop
             bool hasTickets = remaining.HasValue && remaining.Value > 0;
 
             string status;
-            if (explicitEnded || soldOut) status = "ended";
+            if (notStarted) status = "unknown";
+            else if (explicitEnded || soldOut) status = "ended";
             else if (hasTickets || hasLiveDeadlineSignal) status = "active";
             else status = "unknown";
 
@@ -684,7 +739,8 @@ namespace SkinClubGiveawayDesktop
                 PrizePool = PrizePoolFromHtml(html),
                 Deadline = explicitEnded ? "Ended" : deadline,
                 Remaining = remaining,
-                Total = total
+                Total = total,
+                Participants = page.Participants
             };
         }
     }

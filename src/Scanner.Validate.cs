@@ -56,6 +56,8 @@ namespace SkinClubGiveawayDesktop
                     ParseResult p = ParsePage(html);
                     item.Status = p.Status;
                     item.Ticket = p.Ticket;
+                    if (HasValue(p.Participants)) item.Participants = p.Participants;
+                    if (p.Status != "unknown") item.ReadAt = item.LastChecked;
                     // Only a code ending with the URL's DDMMYY slug is the entry code. Ended pages show
                     // an unrelated code instead; taking it would overwrite the real, saved one.
                     item.PromoCode = GiveawayInfo.EntryCodeOrDash(p.PromoCode, item.Url);
@@ -188,10 +190,20 @@ namespace SkinClubGiveawayDesktop
                     byKey[GiveawayKey(s.Url)] = s;
                     continue;
                 }
+                if (s.ResultsCheckedAt != null || current.ResultsCheckedAt == null)
+                {
+                    current.WonPrize = s.WonPrize;
+                    current.ResultsCheckedAt = s.ResultsCheckedAt;
+                    current.WinIdentity = s.WinIdentity;
+                }
+                // A sync that arrived while the scan ran may have brought a newer read of this page.
+                if (IsNewerRead(current.ReadAt, s.ReadAt)) continue;
                 current.Creator = s.Creator;
                 current.Url = s.Url;
                 current.Status = s.Status;
                 current.Ticket = s.Ticket;
+                current.Participants = s.Participants;
+                current.ReadAt = s.ReadAt;
                 current.PromoCode = s.PromoCode;
                 current.MinimumDeposit = s.MinimumDeposit;
                 if (HasValue(s.PrizePool)) current.PrizePool = s.PrizePool;
@@ -201,9 +213,6 @@ namespace SkinClubGiveawayDesktop
                 current.Error = s.Error;
                 current.RenderedAt = s.RenderedAt;
                 current.HistorySince = s.HistorySince;
-                current.WonPrize = s.WonPrize;
-                current.ResultsCheckedAt = s.ResultsCheckedAt;
-                current.WinIdentity = s.WinIdentity;
             }
             // The quiz list is replaced as a whole (the user never edits it).
             if (scanned.Quizzes != null && scanned.Quizzes.Count > 0) live.Quizzes = scanned.Quizzes;
@@ -255,6 +264,15 @@ namespace SkinClubGiveawayDesktop
             return !string.IsNullOrWhiteSpace(value) && value.Trim() != "-";
         }
 
+        // True when page read a happened after page read b (ISO UTC times; no time means never read).
+        internal static bool IsNewerRead(string a, string b)
+        {
+            DateTimeOffset at, bt;
+            System.Globalization.CultureInfo inv = System.Globalization.CultureInfo.InvariantCulture;
+            if (!DateTimeOffset.TryParse(a, inv, System.Globalization.DateTimeStyles.AssumeUniversal, out at)) return false;
+            return !DateTimeOffset.TryParse(b, inv, System.Globalization.DateTimeStyles.AssumeUniversal, out bt) || at > bt;
+        }
+
         private static bool HasFutureDeadline(GiveawayItem item)
         {
             DateTime when;
@@ -296,6 +314,8 @@ namespace SkinClubGiveawayDesktop
                             existing.MinimumDeposit = u.MinimumDeposit;
                         if (!string.IsNullOrWhiteSpace(u.Ticket) && u.Ticket != "-")
                             existing.Ticket = u.Ticket;
+                        if (HasValue(u.Participants)) existing.Participants = u.Participants;
+                        if (u.ReadAt != null) existing.ReadAt = u.ReadAt;
                         if (HasValue(u.PrizePool)) existing.PrizePool = u.PrizePool;
 
                         existing.LastChecked = u.LastChecked;
@@ -311,7 +331,10 @@ namespace SkinClubGiveawayDesktop
                         existing.Creator = u.Creator;
                         existing.Url = CleanDiscoveredUrl(u.Url);
                         existing.Status = u.Status;
-                        existing.Ticket = u.Ticket;
+                        // An ended page may no longer show its tickets; keep the last count then.
+                        if (HasValue(u.Ticket) || !isEnded) existing.Ticket = u.Ticket;
+                        if (HasValue(u.Participants)) existing.Participants = u.Participants;
+                        if (u.ReadAt != null) existing.ReadAt = u.ReadAt;
                         if (!string.IsNullOrWhiteSpace(u.PromoCode) && u.PromoCode != "-") existing.PromoCode = u.PromoCode;
                         else if (string.IsNullOrWhiteSpace(existing.PromoCode)) existing.PromoCode = "-";
                         if (!string.IsNullOrWhiteSpace(u.MinimumDeposit) && u.MinimumDeposit != "-") existing.MinimumDeposit = u.MinimumDeposit;

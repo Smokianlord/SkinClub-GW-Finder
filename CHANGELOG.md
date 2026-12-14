@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.5.1] - 2026-12-14
+
+### Sync
+- Fixed: the phone could overwrite the PC's ticket counts with older ones. Sync compared the time of the last attempt, which also moved when a page could not be read. Each giveaway now stores when its page was last really read (`ReadAt`), and the newest real read wins on both sides.
+- A scan that finishes after a sync no longer undoes the newer numbers the sync brought, and an entry with missing fields no longer fails the whole sync.
+
+### Desktop and Android
+- Works with the giveaway sites' new page design in every language: tickets left, end date, prize pool, closed or running, and winners lists (the Won tab).
+- New: the number of participants, under the ticket count or on its own when a giveaway has no ticket limit.
+- Android: a check that cannot read a page no longer hides a known giveaway's status.
+
 ## [2.5.0] - 2026-12-11
 
 ### Desktop (Windows)

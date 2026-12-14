@@ -46,11 +46,16 @@ data class GiveawayItem(
     val url: String = "",
     val status: String = "unknown",
     val ticket: String = "-",
+    // How many people take part, for example "27"; null when the page does not say.
+    val participants: String? = null,
     val promoCode: String = "-",
     val minimumDeposit: String = "-",
     val prizePool: String = "-",
     val deadline: String = "-",
     val lastChecked: String? = null,
+    // When the page was last really read as a giveaway (ISO UTC). lastChecked also moves when a check
+    // fails, so it must not decide which device has the newer numbers: sync compares readAt.
+    val readAt: String? = null,
     val source: String? = null,
     val error: String? = null,
     val joined: Boolean = false,
@@ -127,7 +132,8 @@ data class ParseResult(
     val prizePool: String,
     val deadline: String,
     val remaining: Int? = null,
-    val total: Int? = null
+    val total: Int? = null,
+    val participants: String? = null
 )
 
 data class RenderedFields(

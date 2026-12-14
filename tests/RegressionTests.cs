@@ -657,6 +657,59 @@ static class RegressionTests
                 "Sync keeps the sites already searched for old giveaways (joined from both sides, never dropped)");
         }
 
+        // ---- The page design used since December 2026 (club-*), in several languages ----
+        {
+            string es = "<div class=\"club-tag club-tag--status-live\">Activos</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tiempo restante</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\" data-day=\"D\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">boletos restantes</span> <strong class=\"club-metadata__value\">792/1000</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participantes</span> <strong class=\"club-metadata__value\">27</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">bolsa de premios del sorteo $2,500</span></div>";
+            string pt = "<div class=\"club-tag club-tag--status-live\">ao vivo</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tempo restante</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\" data-day=\"D\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participantes</span> <strong class=\"club-metadata__value\">1,204</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">prêmio total do sorteio $2,000</span></div><p>Max 40 tickets: 5/40 per person</p>";
+            string ar = "<div class=\"club-tag club-tag--status-red\">مغلقة</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">التذاكر المتبقية</span> <strong class=\"club-metadata__value\">631/1000</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">المشاركون</span> <strong class=\"club-metadata__value\">58</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">مجموع جوائز السحب $2,000</span></div><div class=\"club-table__row\" role=\"row\" data-search-row=\"Finding Dori\"><div class=\"club-table__cell\" role=\"cell\">1</div><div class=\"club-table__cell\" role=\"cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><div class=\"club-text-14-medium club-dotted-1\">Finding Dori</div></a></div><div class=\"club-table__cell\" role=\"cell\"><div class=\"club-skin-in-table\"><img src=\"a.png\"></div><div class=\"club-text-14-medium club-color-white\">★ Skeleton Knife</div><div class=\"club-text-14-600 club-color-primary\">Doppler (Factory New) Phase 2</div></div><div class=\"club-table__cell\" role=\"cell\"></div></div><div class=\"club-table__row\" role=\"row\" data-search-row=\"Just Joined\"><div class=\"club-table__cell\" role=\"cell\">2</div><div class=\"club-table__cell\" role=\"cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000001\"><div class=\"club-text-14-medium club-dotted-1\">Just Joined</div></a></div><div class=\"club-table__cell\" role=\"cell\"></div><div class=\"club-table__cell\" role=\"cell\"></div></div><div class=\"club-table__row\" role=\"row\" data-search-row=\"Five Tickets\"><div class=\"club-table__cell\" role=\"cell\">3</div><div class=\"club-table__cell\" role=\"cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000002\"><div class=\"club-text-14-medium club-dotted-1\">Five Tickets</div></a></div><div class=\"club-table__cell\" role=\"cell\"><div class=\"club-text-14-medium\">5</div></div><div class=\"club-table__cell\" role=\"cell\"></div></div>";
+            string comingPage = "<div class=\"club-tag club-tag--status-comming\">soon</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">500/500</strong></li><div class=\"club-label club-label-lg\"> <span class=\"club-label__text\">giveaway prize pool $500</span></div>";
+            ParseResult spanish = Scanner.ParsePage(es);
+            Check(spanish.Status == "active" && spanish.Ticket == "792 / 1000" && spanish.Participants == "27" && spanish.Deadline == "JAN 7, 2099" && spanish.PrizePool == "2,500$",
+                "New page design: tickets, participants, end date and prize pool are read in Spanish");
+            ParseResult noLimit = Scanner.ParsePage(pt);
+            Check(noLimit.Status == "active" && noLimit.Ticket == "-" && noLimit.Participants == "1204" && noLimit.PrizePool == "2,000$",
+                "New page design: a giveaway without a ticket limit is active, with its participants and no invented tickets");
+            ParseResult closed = Scanner.ParsePage(ar);
+            Check(closed.Status == "ended" && closed.Deadline == "Ended" && closed.Ticket == "631 / 1000" && closed.Participants == "58",
+                "New page design: a closed giveaway with tickets left is ended");
+            Check(Scanner.ParsePage(comingPage).Status == "unknown", "New page design: a giveaway that has not started is not called active");
+            List<GiveawayWinner> drawn = Scanner.ParseWinners(ar);
+            Check(drawn.Count == 1 && drawn[0].SteamId == "76561190000000042" && drawn[0].Nickname == "Finding Dori" && drawn[0].Prize == "★ Skeleton Knife | Doppler (Factory New) Phase 2",
+                "New page design: winners are read and people without a prize are skipped");
+        }
+
+        // ---- Sync: the newest real page read wins, not the newest attempt ----
+        {
+            MethodInfo mergeDicts = typeof(WirelessSyncService).GetMethod("MergeDicts", BindingFlags.NonPublic | BindingFlags.Static);
+            Func<string, string, string, string, Dictionary<string, object>> side = delegate(string ticket, string people, string read, string tried)
+            {
+                return new Dictionary<string, object> { { "Quizzes", new List<object>() }, { "Items", new List<object> { new Dictionary<string, object> {
+                    { "Creator", "T" }, { "Url", "https://tarifa.club/011226/" }, { "Status", "active" }, { "Ticket", ticket }, { "Participants", people },
+                    { "Deadline", "DEC 31, 2099" }, { "ReadAt", read }, { "LastChecked", tried } } } } };
+            };
+            Func<Dictionary<string, object>, Dictionary<string, object>, Dictionary<string, object>> sync = delegate(Dictionary<string, object> pc, Dictionary<string, object> phone)
+            {
+                object r = mergeDicts.Invoke(null, new object[] { pc, phone, new Dictionary<string, object>(), new Dictionary<string, object>(), "SCU-TEST", "dev" });
+                return (Dictionary<string, object>)((List<object>)((Dictionary<string, object>)r.GetType().GetField("Data").GetValue(r))["Items"])[0];
+            };
+            string early = "2026-12-14T03:06:00Z", mid = "2026-12-14T12:00:00Z", late = "2026-12-14T15:09:00Z";
+            Dictionary<string, object> kept = sync(side("383 / 1000", "46", mid, mid), side("585 / 1000", "30", early, late));
+            Check((string)kept["Ticket"] == "383 / 1000" && (string)kept["Participants"] == "46" && (string)kept["ReadAt"] == mid,
+                "Sync: an old phone number with a newer failed check does not overwrite the PC's number");
+            Check((string)sync(side("585 / 1000", "30", early, late), side("383 / 1000", "46", mid, mid))["Ticket"] == "383 / 1000",
+                "Sync: a newer phone read does update the PC");
+            Check((string)sync(side("383 / 1000", "46", mid, mid), side("585 / 1000", null, null, late))["Ticket"] == "383 / 1000",
+                "Sync: a phone still on an older version cannot overwrite a real read");
+            Check((string)sync(side("-", "46", mid, mid), side("585 / 1000", null, early, late))["Ticket"] == "-",
+                "Sync: an old ticket count does not come back once the page has none");
+
+            GiveawayItem synced = new GiveawayItem { Creator = "T", Url = "https://tarifa.club/011226/", Status = "active", Ticket = "383 / 1000", ReadAt = late, LastChecked = late };
+            AppData current = new AppData(); current.Items.Add(synced);
+            AppData scanData = new AppData(); scanData.Items.Add(new GiveawayItem { Creator = "T", Url = synced.Url, Status = "active", Ticket = "585 / 1000", ReadAt = early, LastChecked = early });
+            Scanner.ApplyScanResults(current, scanData);
+            Check(synced.Ticket == "383 / 1000", "A scan that finishes after a sync does not undo the sync's newer number");
+        }
+
         // ---- Sync merge: the same protections as a scan ----
         Dictionary<string, object> pcEnded = new Dictionary<string, object> { { "Status", "ended" }, { "Deadline", "Ended" }, { "HistorySince", "2026-11-01T00:00:00Z" } };
         Dictionary<string, object> phoneActive = new Dictionary<string, object> { { "Status", "active" }, { "Deadline", "-" }, { "HistorySince", null } };
