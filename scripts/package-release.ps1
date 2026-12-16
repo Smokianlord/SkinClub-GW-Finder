@@ -1,7 +1,7 @@
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 $repo = Split-Path $PSScriptRoot -Parent
-$version = '2.5.1'
+$version = '2.5.2'
 $tag = 'v' + $version
 $output = Join-Path $repo ('dist/' + $tag)
 $stage = Join-Path ([IO.Path]::GetTempPath()) ('SkinClub-release-' + [Guid]::NewGuid().ToString('N'))

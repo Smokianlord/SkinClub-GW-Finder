@@ -1021,8 +1021,12 @@ namespace SkinClubGiveawayDesktop
             bool otherHasWin = !string.IsNullOrWhiteSpace(AsStr(other, "WonPrize"));
             bool takeOther = theirs.HasValue && (!mine.HasValue || theirs.Value > mine.Value ||
                 (theirs.Value == mine.Value && otherHasWin && string.IsNullOrWhiteSpace(AsStr(outItem, "WonPrize"))));
-            if (!takeOther && (mine.HasValue || !otherHasWin)) return;
-            outItem["WonPrize"] = other["WonPrize"];
+            if (!takeOther && (mine.HasValue || !otherHasWin))
+            {
+                outItem["WonPrize"] = Scanner.KeepPrizeDetail(AsStr(other, "WonPrize"), AsStr(outItem, "WonPrize"));
+                return;
+            }
+            outItem["WonPrize"] = Scanner.KeepPrizeDetail(AsStr(outItem, "WonPrize"), AsStr(other, "WonPrize"));
             outItem["ResultsCheckedAt"] = other["ResultsCheckedAt"];
             outItem["WinIdentity"] = other["WinIdentity"];
         }

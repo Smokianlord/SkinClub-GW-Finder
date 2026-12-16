@@ -4,6 +4,7 @@ import com.smokianlord.skinclubgwfinder.model.AppData
 import com.smokianlord.skinclubgwfinder.model.GiveawayItem
 import com.smokianlord.skinclubgwfinder.model.JoinedEditRecord
 import com.smokianlord.skinclubgwfinder.scanner.GiveawayInfo
+import com.smokianlord.skinclubgwfinder.scanner.WinCheck
 import com.smokianlord.skinclubgwfinder.util.DateUtils
 import java.time.Instant
 
@@ -152,7 +153,8 @@ object SyncMerger {
             joined = joined,
             joinedAt = joinedAt,
             joinedUpdatedAt = joinedUpdatedAt,
-            wonPrize = win.wonPrize,
+            // The other device may have saved the same prize with its skin condition.
+            wonPrize = win.wonPrize?.let { w -> WinCheck.keepPrizeDetail(if (win === primary) secondary.wonPrize else primary.wonPrize, w) },
             resultsCheckedAt = win.resultsCheckedAt,
             winIdentity = win.winIdentity
         )

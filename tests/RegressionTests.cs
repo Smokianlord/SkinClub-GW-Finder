@@ -710,6 +710,34 @@ static class RegressionTests
             Check(synced.Ticket == "383 / 1000", "A scan that finishes after a sync does not undo the sync's newer number");
         }
 
+        // ---- Wins: a Steam name learns the Steam ID, so pages showing an older name still count ----
+        {
+            Func<string, string, GiveawayWinner> win = delegate(string id, string nick) { return new GiveawayWinner { SteamId = id, Nickname = nick, Prize = "AK-47 | Redline" }; };
+            string me = "76561190000000042", other = "76561190000000077";
+            List<GiveawayWinner> newName = new List<GiveawayWinner> { win(me, "Finding Dori"), win(other, "Someone") };
+            List<GiveawayWinner> oldName = new List<GiveawayWinner> { win(me, "Old Name 2025") };
+            string key = Scanner.IdentityKey("finding dori");
+            string learned = Scanner.LearnSteamId(key, new[] { newName, oldName, null });
+            Check(learned == me && Scanner.IsMine(oldName[0], key, learned) && !Scanner.IsMine(newName[1], key, learned) && !Scanner.IsWinFor(oldName[0], key),
+                "Wins: a Steam name learns your Steam ID, so a page with an older Steam name still counts");
+            Check(Scanner.LearnSteamId(key, new[] { newName, new List<GiveawayWinner> { win(other, "Finding Dori") } }) == null,
+                "Wins: two accounts with the same Steam name are never guessed between");
+            GiveawayItem checkedItem = new GiveawayItem { Url = "https://a.club/010926/", WinIdentity = Scanner.IdentityWithLearnedId(key, me) };
+            Check(Scanner.StoredLearnedId(key, new[] { new GiveawayItem { WinIdentity = key }, checkedItem }) == me &&
+                  Scanner.StoredLearnedId(Scanner.IdentityKey("someone else"), new[] { checkedItem }) == null,
+                "Wins: the learned Steam ID is kept with the checked pages, only for the same name");
+            Check(Scanner.KeepPrizeDetail("M4A1-S | Glitched Paint (Minimal Wear)", "M4A1-S | Glitched Paint") == "M4A1-S | Glitched Paint (Minimal Wear)" &&
+                  Scanner.KeepPrizeDetail("AK-47 | Redline", "M4A1-S | Glitched Paint") == "M4A1-S | Glitched Paint" && Scanner.KeepPrizeDetail("AK-47 | Redline", "") == "",
+                "Wins: a re-check keeps the skin condition saved earlier");
+            Dictionary<string, object> pcWin = new Dictionary<string, object> { { "WonPrize", "M4A1-S | Glitched Paint (Minimal Wear)" }, { "ResultsCheckedAt", "2026-11-20T00:00:00Z" }, { "WinIdentity", "id:1" } };
+            Dictionary<string, object> phoneWin = new Dictionary<string, object> { { "WonPrize", "M4A1-S | Glitched Paint" }, { "ResultsCheckedAt", "2026-12-17T00:00:00Z" }, { "WinIdentity", "id:1" } };
+            Dictionary<string, object> a1 = new Dictionary<string, object>(pcWin), a2 = new Dictionary<string, object>(phoneWin);
+            WirelessSyncService.ApplyWinResult(a1, phoneWin);
+            WirelessSyncService.ApplyWinResult(a2, pcWin);
+            Check((string)a1["WonPrize"] == "M4A1-S | Glitched Paint (Minimal Wear)" && (string)a2["WonPrize"] == "M4A1-S | Glitched Paint (Minimal Wear)",
+                "Sync: a newer re-check without the skin condition does not shorten the other device's prize");
+        }
+
         // ---- Sync merge: the same protections as a scan ----
         Dictionary<string, object> pcEnded = new Dictionary<string, object> { { "Status", "ended" }, { "Deadline", "Ended" }, { "HistorySince", "2026-11-01T00:00:00Z" } };
         Dictionary<string, object> phoneActive = new Dictionary<string, object> { { "Status", "active" }, { "Deadline", "-" }, { "HistorySince", null } };

@@ -65,9 +65,9 @@ namespace SkinClubGiveawayDesktop
             Controls.Add(latestOnly);
 
             // Your Steam account, so ended giveaways' winners lists can be checked for your prizes.
-            Controls.Add(MakeLabel("YOUR STEAM PROFILE LINK OR NAME (LISTS YOUR PRIZES IN THE WON TAB)", 270));
+            Controls.Add(MakeLabel("YOUR STEAM PROFILE LINK (BEST) OR STEAM NAME, FOR THE WON TAB", 270));
             steamField.SetBounds(28, 292, 504, 38);
-            steamField.Placeholder = "steamcommunity.com/profiles/7656... or your Steam name";
+            steamField.Placeholder = "Paste your steamcommunity.com profile link";
             steamField.Input.Text = s.SteamIdentity ?? "";
             Controls.Add(steamField);
 

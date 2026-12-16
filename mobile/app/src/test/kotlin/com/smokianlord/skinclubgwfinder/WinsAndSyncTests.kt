@@ -87,6 +87,32 @@ class WinsAndSyncTests {
     }
 
     @Test
+    fun steamName_learnsTheSteamId_soOlderNamesStillCount() {
+        val me = "76561190000000042"; val other = "76561190000000077"
+        fun win(id: String, nick: String) = WinCheck.Winner(id, null, nick, "AK-47 | Redline")
+        val newName = listOf(win(me, "Finding Dori"), win(other, "Someone"))
+        val oldName = listOf(win(me, "Old Name 2025"))
+        val key = WinCheck.identityKey("finding dori")
+        val learned = WinCheck.learnSteamId(key, listOf(newName, oldName, null))
+        assertEquals(me, learned)
+        assertTrue(WinCheck.isMine(oldName[0], key, learned))
+        assertFalse(WinCheck.isMine(newName[1], key, learned))
+        assertFalse(WinCheck.isWinFor(oldName[0], key))
+        // Two accounts with the same name: no guess.
+        assertEquals(null, WinCheck.learnSteamId(key, listOf(newName, listOf(win(other, "Finding Dori")))))
+        val checked = GiveawayItem(url = "https://a.club/010926/", winIdentity = WinCheck.identityWithLearnedId(key, me))
+        assertEquals(me, WinCheck.storedLearnedId(key, listOf(GiveawayItem(url = "https://b.club/010926/", winIdentity = key), checked)))
+        assertEquals(null, WinCheck.storedLearnedId(WinCheck.identityKey("someone else"), listOf(checked)))
+        assertEquals("M4A1-S | Glitched Paint (Minimal Wear)", WinCheck.keepPrizeDetail("M4A1-S | Glitched Paint (Minimal Wear)", "M4A1-S | Glitched Paint"))
+        assertEquals("M4A1-S | Glitched Paint", WinCheck.keepPrizeDetail("AK-47 | Redline", "M4A1-S | Glitched Paint"))
+        // Through sync too: a newer re-check without the condition does not shorten the other device's prize.
+        val pc = GiveawayItem(url = "https://vitokng.club/011026/", status = "ended", wonPrize = "M4A1-S | Glitched Paint (Minimal Wear)", resultsCheckedAt = "2026-11-20T00:00:00Z")
+        val phone = pc.copy(wonPrize = "M4A1-S | Glitched Paint", resultsCheckedAt = "2026-12-17T00:00:00Z")
+        for (m in listOf(SyncMerger.merge(AppData(items = listOf(pc)), AppData(items = listOf(phone))), SyncMerger.merge(AppData(items = listOf(phone)), AppData(items = listOf(pc)))))
+            assertEquals("M4A1-S | Glitched Paint (Minimal Wear)", m.mergedData.items.single().wonPrize)
+    }
+
+    @Test
     fun arabicCountdownThatSaysTheEnd_isEnded() {
         val p = ScannerParsing.parsePage(
             "<html><body><div>التذاكر المتبقية:</div><div>631 / 1000</div>" +

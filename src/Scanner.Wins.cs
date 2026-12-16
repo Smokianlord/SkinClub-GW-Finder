@@ -177,7 +177,8 @@ namespace SkinClubGiveawayDesktop
                 if (m.Success) resolved = "id:" + m.Groups[1].Value;
             }
             catch (Exception ex) { Diag.Swallow("Looking up the Steam profile " + vanity, ex); }
-            lock (VanityCache) VanityCache[vanity] = resolved;
+            // A failed lookup is not remembered, so the next check tries Steam again.
+            if (resolved != key) lock (VanityCache) VanityCache[vanity] = resolved;
             return resolved;
         }
 
@@ -190,22 +191,55 @@ namespace SkinClubGiveawayDesktop
             if (data == null || string.IsNullOrWhiteSpace(input)) return 0;
             string key = await ResolveIdentityKeyAsync(input);
             if (key.Length == 0) return 0;
+            if (key.StartsWith("vanity:", StringComparison.Ordinal))
+            {
+                // Winners lists link to Steam ID numbers, so an unresolved custom link would find nothing and
+                // mark every page as checked. Try again on the next check instead.
+                ActivityLog.Write("WARN", "Could not look up your Steam profile; winners lists will be checked next time");
+                return 0;
+            }
 
+            // A Steam name only matches the pages that show the name you had when that giveaway was drawn.
+            // Once a name match shows your Steam ID, it is kept with the checked pages ("name:x#id:7656...")
+            // and pages that show an older name are matched by that ID.
+            string learned = StoredLearnedId(key, data.Items);
+            string identity = IdentityWithLearnedId(key, learned);
             DateTime now = DateTime.UtcNow;
-            List<GiveawayItem> due = data.Items.Where(delegate(GiveawayItem i)
+            Func<GiveawayItem, bool> isDue = delegate(GiveawayItem i)
             {
                 if (i == null || !string.Equals(i.Status, "ended", StringComparison.OrdinalIgnoreCase)) return false;
-                if (!string.Equals(i.WinIdentity, key, StringComparison.Ordinal)) return true;
+                if (!string.Equals(i.WinIdentity, identity, StringComparison.Ordinal)) return true;
                 return string.IsNullOrEmpty(i.ResultsCheckedAt) && now - GiveawayInfo.Recency(i) < ResultsWaitWindow;
-            }).ToList();
+            };
+            List<GiveawayItem> due = data.Items.Where(isDue).ToList();
             if (due.Count == 0) return 0;
 
             phase = "Checking winners lists for your prizes";
             ActivityLog.Write("WINS", "Checking " + due.Count + " ended giveaway" + (due.Count == 1 ? "" : "s") + " for your prizes");
             SemaphoreSlim gate = new SemaphoreSlim(AppSettings.Current.ProbeConcurrency, AppSettings.Current.ProbeConcurrency);
-            Interlocked.Add(ref checksTotal, due.Count);
-            List<Task<List<GiveawayWinner>>> reads = due.Select(delegate(GiveawayItem i) { return ReadWinnersAsync(i.Url, gate); }).ToList();
-            List<GiveawayWinner>[] lists = await Task.WhenAll(reads);
+            Func<List<GiveawayItem>, Task<List<GiveawayWinner>[]>> readAll = delegate(List<GiveawayItem> items)
+            {
+                Interlocked.Add(ref checksTotal, items.Count);
+                return Task.WhenAll(items.Select(delegate(GiveawayItem i) { return ReadWinnersAsync(i.Url, gate); }));
+            };
+            List<List<GiveawayWinner>> lists = (await readAll(due)).ToList();
+
+            if (learned == null && key.StartsWith("name:", StringComparison.Ordinal))
+            {
+                learned = LearnSteamId(key, lists);
+                if (learned != null)
+                {
+                    identity = IdentityWithLearnedId(key, learned);
+                    ActivityLog.Write("WINS", "Your Steam name matched one Steam account; pages that show an older name are checked again by it");
+                    HashSet<GiveawayItem> read = new HashSet<GiveawayItem>(due);
+                    List<GiveawayItem> more = data.Items.Where(delegate(GiveawayItem i) { return !read.Contains(i) && isDue(i); }).ToList();
+                    if (more.Count > 0)
+                    {
+                        lists.AddRange(await readAll(more));
+                        due.AddRange(more);
+                    }
+                }
+            }
 
             int newWins = 0;
             string stamp = now.ToString("o");
@@ -214,20 +248,67 @@ namespace SkinClubGiveawayDesktop
                 GiveawayItem item = due[n];
                 List<GiveawayWinner> winners = lists[n];
                 if (winners == null) continue;          // page not read: try again next time
-                item.WinIdentity = key;
+                item.WinIdentity = identity;
                 if (winners.Count == 0) continue;       // no winners list on the page yet
-                string prize = string.Join("; ", winners.Where(delegate(GiveawayWinner w) { return IsWinFor(w, key); })
+                string prize = string.Join("; ", winners.Where(delegate(GiveawayWinner w) { return IsMine(w, key, learned); })
                     .Select(delegate(GiveawayWinner w) { return w.Prize; }).ToArray());
                 if (prize.Length > 0 && string.IsNullOrEmpty(item.WonPrize))
                 {
                     newWins++;
                     ActivityLog.Write("WON", item.Creator + " " + item.Url + " — " + prize);
                 }
-                item.WonPrize = prize;
+                item.WonPrize = KeepPrizeDetail(item.WonPrize, prize);
                 item.ResultsCheckedAt = stamp;
             }
             ActivityLog.Write("WINS", "Winners lists checked; " + newWins + " new win" + (newWins == 1 ? "" : "s"));
             return newWins;
+        }
+
+        // The redesigned winners lists often leave out the skin's condition ("Minimal Wear"); a re-check
+        // must not shorten a prize saved earlier with it.
+        internal static string KeepPrizeDetail(string saved, string found)
+        {
+            if (!string.IsNullOrEmpty(saved) && !string.IsNullOrEmpty(found) && saved.Length > found.Length &&
+                saved.StartsWith(found, StringComparison.Ordinal)) return saved;
+            return found;
+        }
+
+        // Your prize: matched by what you typed, or by the Steam ID learned from a name match.
+        internal static bool IsMine(GiveawayWinner w, string key, string learnedId)
+        {
+            return IsWinFor(w, key) || (learnedId != null && w != null && string.Equals(w.SteamId, learnedId, StringComparison.Ordinal));
+        }
+
+        internal static string IdentityWithLearnedId(string key, string learnedId)
+        {
+            return learnedId == null ? key : key + "#id:" + learnedId;
+        }
+
+        // The Steam ID learned earlier for this name, kept with the pages checked for it.
+        internal static string StoredLearnedId(string key, IEnumerable<GiveawayItem> items)
+        {
+            if (!key.StartsWith("name:", StringComparison.Ordinal)) return null;
+            string prefix = key + "#id:";
+            foreach (GiveawayItem i in items)
+                if (i != null && i.WinIdentity != null && i.WinIdentity.StartsWith(prefix, StringComparison.Ordinal))
+                {
+                    string id = i.WinIdentity.Substring(prefix.Length);
+                    if (SteamId64Regex.IsMatch(id)) return id;
+                }
+            return null;
+        }
+
+        // The Steam ID of the winners whose name is the one you typed, only when exactly one account has it
+        // (two people with the same name are never guessed between).
+        internal static string LearnSteamId(string key, IEnumerable<List<GiveawayWinner>> lists)
+        {
+            if (!key.StartsWith("name:", StringComparison.Ordinal)) return null;
+            HashSet<string> ids = new HashSet<string>(StringComparer.Ordinal);
+            foreach (List<GiveawayWinner> list in lists)
+                if (list != null)
+                    foreach (GiveawayWinner w in list)
+                        if (IsWinFor(w, key) && w.SteamId != null && SteamId64Regex.IsMatch(w.SteamId)) ids.Add(w.SteamId);
+            return ids.Count == 1 ? ids.First() : null;
         }
 
         private static async Task<List<GiveawayWinner>> ReadWinnersAsync(string url, SemaphoreSlim gate)

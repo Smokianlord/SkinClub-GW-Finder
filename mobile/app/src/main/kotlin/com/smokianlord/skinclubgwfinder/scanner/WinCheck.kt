@@ -106,6 +106,37 @@ object WinCheck {
         return "name:${normalizeName(s)}"
     }
 
+    /**
+     * The redesigned winners lists often leave out the skin's condition ("Minimal Wear"); a re-check must
+     * not shorten a prize saved earlier with it.
+     */
+    fun keepPrizeDetail(saved: String?, found: String): String =
+        if (!saved.isNullOrEmpty() && found.isNotEmpty() && saved.length > found.length && saved.startsWith(found)) saved else found
+
+    /** Your prize: matched by what you typed, or by the Steam ID learned from a name match. */
+    fun isMine(w: Winner, key: String, learnedId: String?): Boolean =
+        isWinFor(w, key) || (learnedId != null && w.steamId == learnedId)
+
+    fun identityWithLearnedId(key: String, learnedId: String?): String =
+        if (learnedId == null) key else "$key#id:$learnedId"
+
+    /** The Steam ID learned earlier for this name, kept with the pages checked for it. */
+    fun storedLearnedId(key: String, items: List<com.smokianlord.skinclubgwfinder.model.GiveawayItem>): String? {
+        if (!key.startsWith("name:")) return null
+        val prefix = "$key#id:"
+        return items.asSequence().mapNotNull { it.winIdentity }.filter { it.startsWith(prefix) }
+            .map { it.removePrefix(prefix) }.firstOrNull { steamId64Regex.matches(it) }
+    }
+
+    /** The Steam ID of the winners with the name you typed, only when exactly one account has it. */
+    fun learnSteamId(key: String, lists: List<List<Winner>?>): String? {
+        if (!key.startsWith("name:")) return null
+        val ids = lists.filterNotNull().flatten()
+            .filter { isWinFor(it, key) && it.steamId != null && steamId64Regex.matches(it.steamId) }
+            .mapNotNull { it.steamId }.toSet()
+        return ids.singleOrNull()
+    }
+
     fun isWinFor(w: Winner, key: String): Boolean = when {
         key.startsWith("id:") -> w.steamId == key.removePrefix("id:")
         key.startsWith("vanity:") -> w.vanity.equals(key.removePrefix("vanity:"), ignoreCase = true)

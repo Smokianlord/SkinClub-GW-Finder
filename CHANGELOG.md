@@ -1,5 +1,13 @@
 # Changelog
 
+## [2.5.2] - 2026-12-17
+
+### Won tab (Desktop and Android)
+- Fixed: with a Steam name in Settings, only giveaways drawn while you had that exact name were found. A name match now learns your Steam ID (kept with the checked pages), and the other winners lists are read again once and matched by it. Two accounts with the same name are never guessed between.
+- If Steam cannot be reached to look up a custom profile link, winners lists are checked again next time instead of being marked as checked with no wins.
+- A re-check or a sync no longer drops the skin condition ("Minimal Wear") from a prize saved earlier; the redesigned winners lists often leave it out.
+- Settings recommends pasting your Steam profile link.
+
 ## [2.5.1] - 2026-12-14
 
 ### Sync

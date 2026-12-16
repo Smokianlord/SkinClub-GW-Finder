@@ -910,7 +910,8 @@ object ScannerEngine {
             if (e is CancellationException) throw e
             ActivityLog.write("WARN", "Could not look up the Steam profile $vanity: ${e.message}")
         }
-        vanityCache[vanity] = resolved
+        // A failed lookup is not remembered, so the next check tries Steam again.
+        if (resolved != key) vanityCache[vanity] = resolved
         return resolved
     }
 
@@ -922,21 +923,72 @@ object ScannerEngine {
         if (input.isBlank()) return
         val key = resolveIdentityKey(input, settings)
         if (key.isEmpty()) return
-        val waitFrom = Instant.now().minus(RESULTS_WAIT)
-        val due = items.indices.filter { idx ->
-            val i = items[idx]
-            if (!i.status.equals("ended", ignoreCase = true)) return@filter false
-            if (i.winIdentity != key) return@filter true
-            val endedAt = GiveawayInfo.recency(i)
-            i.resultsCheckedAt == null && endedAt != Instant.MIN && endedAt.isAfter(waitFrom)
+        if (key.startsWith("vanity:")) {
+            // Winners lists link to Steam ID numbers, so an unresolved custom link would find nothing and
+            // mark every page as checked. Try again on the next check instead.
+            ActivityLog.write("WARN", "Could not look up your Steam profile; winners lists will be checked next time")
+            return
         }
+        // A Steam name only matches the pages that show the name you had when that giveaway was drawn.
+        // Once a name match shows your Steam ID, it is kept with the checked pages ("name:x#id:7656...")
+        // and pages that show an older name are matched by that ID (same rule as the desktop app).
+        var learned = WinCheck.storedLearnedId(key, items)
+        var identity = WinCheck.identityWithLearnedId(key, learned)
+        val waitFrom = Instant.now().minus(RESULTS_WAIT)
+        val isDue = { idx: Int ->
+            val i = items[idx]
+            when {
+                !i.status.equals("ended", ignoreCase = true) -> false
+                i.winIdentity != identity -> true
+                else -> {
+                    val endedAt = GiveawayInfo.recency(i)
+                    i.resultsCheckedAt == null && endedAt != Instant.MIN && endedAt.isAfter(waitFrom)
+                }
+            }
+        }
+        val due = items.indices.filter(isDue).toMutableList()
         if (due.isEmpty()) return
         phase = "Checking winners lists for your prizes"
         ActivityLog.write("WINS", "Checking ${due.size} ended giveaway(s) for your prizes")
-        checksTotalCounter.addAndGet(due.size)
         val throttle = Semaphore(settings.probeConcurrency)
-        val lists = coroutineScope {
-            due.map { idx ->
+        val lists = readWinnersLists(items, due, throttle, settings).toMutableList()
+        if (learned == null && key.startsWith("name:")) {
+            learned = WinCheck.learnSteamId(key, lists)
+            if (learned != null) {
+                identity = WinCheck.identityWithLearnedId(key, learned)
+                ActivityLog.write("WINS", "Your Steam name matched one Steam account; pages that show an older name are checked again by it")
+                val read = due.toHashSet()
+                val more = items.indices.filter { it !in read && isDue(it) }
+                if (more.isNotEmpty()) {
+                    lists.addAll(readWinnersLists(items, more, throttle, settings))
+                    due.addAll(more)
+                }
+            }
+        }
+        val stamp = DateUtils.nowUtcIso()
+        var newWins = 0
+        due.forEachIndexed { n, idx ->
+            val winners = lists[n] ?: return@forEachIndexed   // page not read: try again next time
+            var item = items[idx].copy(winIdentity = identity)
+            if (winners.isNotEmpty()) {
+                val prize = winners.filter { WinCheck.isMine(it, key, learned) }.joinToString("; ") { it.prize }
+                if (prize.isNotEmpty() && item.wonPrize.isNullOrEmpty()) {
+                    newWins++
+                    ActivityLog.write("WON", "${item.creator} ${item.url} — $prize")
+                }
+                item = item.copy(wonPrize = WinCheck.keepPrizeDetail(item.wonPrize, prize), resultsCheckedAt = stamp)
+            }
+            items[idx] = item
+        }
+        ActivityLog.write("WINS", "Winners lists checked; $newWins new win(s)")
+    }
+
+    private suspend fun readWinnersLists(
+        items: List<GiveawayItem>, indices: List<Int>, throttle: Semaphore, settings: AppSettings
+    ): List<List<WinCheck.Winner>?> {
+        checksTotalCounter.addAndGet(indices.size)
+        return coroutineScope {
+            indices.map { idx ->
                 async(Dispatchers.IO) {
                     throttle.withPermit {
                         try {
@@ -952,22 +1004,6 @@ object ScannerEngine {
                 }
             }.awaitAll()
         }
-        val stamp = DateUtils.nowUtcIso()
-        var newWins = 0
-        due.forEachIndexed { n, idx ->
-            val winners = lists[n] ?: return@forEachIndexed   // page not read: try again next time
-            var item = items[idx].copy(winIdentity = key)
-            if (winners.isNotEmpty()) {
-                val prize = winners.filter { WinCheck.isWinFor(it, key) }.joinToString("; ") { it.prize }
-                if (prize.isNotEmpty() && item.wonPrize.isNullOrEmpty()) {
-                    newWins++
-                    ActivityLog.write("WON", "${item.creator} ${item.url} — $prize")
-                }
-                item = item.copy(wonPrize = prize, resultsCheckedAt = stamp)
-            }
-            items[idx] = item
-        }
-        ActivityLog.write("WINS", "Winners lists checked; $newWins new win(s)")
     }
 
     suspend fun refreshSaved(data: AppData, settings: AppSettings): AppData = scanMutex.withLock {

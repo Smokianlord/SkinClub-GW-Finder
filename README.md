@@ -2,10 +2,10 @@
 
 # SkinClub GW Finder
 
-**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.1`)**
+**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.2`)**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(.NET%204.8)-5426FF?style=for-the-badge&logo=windows)](SkinClubGWFinder.exe)
-[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.1)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.2)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
 [![Release](https://img.shields.io/github/v/release/Smokianlord/SkinClub-GW-Finder?style=for-the-badge&color=00E5FF)](https://github.com/Smokianlord/SkinClub-GW-Finder/releases)
 
 Track active SkinClub creator giveaways and community quizzes across any language, see ticket odds, deposits, prize pools, and deadlines at a glance, and sync seamlessly between Windows PC and Android over Wi-Fi QR pairing.
@@ -98,7 +98,7 @@ Saved desktop data is preserved across upgrades in `%LOCALAPPDATA%\SkinClub GW F
 - **Build & Launch:** Run `scripts/build-and-run.bat`
 - **Build Only:** `scripts/build.ps1`
 - **Tests:**
-  - `tests/run.ps1` — UI layout, navigation, Sync view, sorting, parsing, and atomic persistence regression suite (`159` checks)
+  - `tests/run.ps1` — UI layout, navigation, Sync view, sorting, parsing, and atomic persistence regression suite (`164` checks)
   - `tests/run-browser.ps1` — Headless Chromium/Edge process containment lifecycle suite
 - **Package Release Kit:** `scripts/package-release.ps1` (outputs Windows portable ZIP, standalone `.exe`, `.apk`, source ZIP, and `SHA256SUMS.txt` into `dist/`)
 
