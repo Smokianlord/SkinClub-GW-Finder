@@ -1,5 +1,16 @@
 # Changelog
 
+## [2.5.3] - 2026-12-20
+
+### Reading giveaway pages (Desktop and Android)
+- Fixed: while the giveaway server has trouble, its pages show 0/0 tickets, 0 people, a 0$ deposit and no end date. That was read as "sold out" and moved running giveaways to History, where Refresh never reads them again. Such a page is now ignored and tried again later; saved numbers stay.
+- Giveaways already moved to History this way go back to running when the app opens (a copy of the data file is kept first). A sync with a device that still has the false numbers cannot bring them back.
+- An empty page no longer counts as "winners checked, no win".
+
+### Deep Search (Desktop and Android)
+- Nearly all creator sites share one server. Their requests are now counted together, at most 8 at once instead of up to 64. The limit halves when pages time out, fail or come back empty, and recovers after good answers.
+- The log says "Site took too long to answer" instead of "A task was canceled".
+
 ## [2.5.2] - 2026-12-17
 
 ### Won tab (Desktop and Android)

@@ -133,7 +133,9 @@ data class ParseResult(
     val deadline: String,
     val remaining: Int? = null,
     val total: Int? = null,
-    val participants: String? = null
+    val participants: String? = null,
+    // The site's empty template (0/0 tickets, no end date), served while its data is unavailable.
+    val emptyPage: Boolean = false
 )
 
 data class RenderedFields(

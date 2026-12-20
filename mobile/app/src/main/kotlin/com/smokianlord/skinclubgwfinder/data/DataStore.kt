@@ -214,17 +214,22 @@ class DataStore(context: Context) {
             return try {
                 val json = file.readText(Charsets.UTF_8)
                 var data = JsonCodec.decodeAppData(json)
+                var emptyReads = false
                 val cleanItems = data.items.filter { it.url.isNotBlank() }.map { item ->
                     val promoUpper = item.promoCode.trim().uppercase()
                     val cleanPromo = if (ScannerParsing.isClearlyInvalidPromoCode(promoUpper)) "-" else item.promoCode
                     val cleanDeposit = ScannerParsing.usdAmount(item.minimumDeposit)
-                    item.copy(promoCode = cleanPromo, minimumDeposit = cleanDeposit)
+                    val clean = item.copy(promoCode = cleanPromo, minimumDeposit = cleanDeposit)
+                    GiveawayInfo.repairEmptyRead(clean).also { if (it != clean) emptyReads = true }
                 }
                 val cleanQuizzes = data.quizzes.filter { it.url.isNotBlank() }
                 data = tagWithUser(data.copy(items = cleanItems, quizzes = cleanQuizzes), userId)
                 val (repaired, wasRepaired) = GiveawayInfo.repairEntryCodes(data)
+                // Entries damaged by the site's empty pages: keep one copy of the file from before the repair.
+                val beforeRepair = File(userDir(userId), "data.json.before-empty-page-repair")
+                if (emptyReads && !beforeRepair.exists()) file.copyTo(beforeRepair)
                 // History is never trimmed: every giveaway found is kept.
-                if (wasRepaired) saveForUser(userId, repaired, settings)
+                if (wasRepaired || emptyReads) saveForUser(userId, repaired, settings)
                 repaired
             } catch (e: Exception) {
                 ActivityLog.write("WARN", "Failed reading data.json for $userId, backing up: ${e.message}")

@@ -8,8 +8,10 @@ import com.smokianlord.skinclubgwfinder.model.Candidate
 import com.smokianlord.skinclubgwfinder.scanner.GiveawayInfo
 import com.smokianlord.skinclubgwfinder.scanner.ScannerEngine
 import com.smokianlord.skinclubgwfinder.scanner.ScannerParsing
+import com.smokianlord.skinclubgwfinder.scanner.ServerLimiter
 import com.smokianlord.skinclubgwfinder.scanner.WinCheck
 import com.smokianlord.skinclubgwfinder.sync.SyncMerger
+import kotlinx.coroutines.launch
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -84,6 +86,68 @@ class WinsAndSyncTests {
         assertEquals("383 / 1000", ScannerEngine.applyScanResults(fresh, side("585 / 1000", "30", early, early)).items.single().ticket)
         val back = JsonCodec.decodeAppData(JsonCodec.encodeAppData(fresh)).items.single()
         assertEquals(listOf("46", mid), listOf(back.participants, back.readAt))
+    }
+
+    @Test
+    fun emptySitePage_isNotAReading_andDamagedEntriesComeBack() {
+        for (html in listOf("<div class=\"club-tag club-tag--status-live\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/0</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li><p>Minimum deposit 0\$</p>", "<div class=\"club-tag club-tag--status-red\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/0</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li>")) {
+            val e = ScannerParsing.parsePage(html)
+            assertTrue(e.emptyPage && ScannerParsing.isEmptyPage(html))
+            assertEquals(listOf("unknown", "-", "-", null), listOf(e.status, e.ticket, e.minimumDeposit, e.participants))
+        }
+        val z = ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-live\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">time left</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/0</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li>")
+        assertEquals(listOf("active", "-", false), listOf(z.status, z.ticket, z.emptyPage))
+        assertEquals("ended", ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-live\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">time left</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/500</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li>").status)
+
+        val good = GiveawayItem(creator = "T", url = "https://tarifa.club/021226/", status = "active", ticket = "672 / 1000", participants = "41",
+            minimumDeposit = "10\$", deadline = "JAN 7, 2099", readAt = "2026-12-16T19:23:40Z", lastChecked = "2026-12-16T19:23:40Z", joined = true)
+        val bad = good.copy(status = "ended", ticket = "0 / 0", participants = "0", minimumDeposit = "0\$", deadline = "-",
+            readAt = "2026-12-19T17:49:45Z", lastChecked = "2026-12-19T17:49:45Z", historySince = "2026-12-19T17:49:54Z")
+        val back = GiveawayInfo.repairEmptyRead(bad)
+        assertEquals(listOf("active", "-", "-", null, null, true), listOf(back.status, back.ticket, back.minimumDeposit, back.readAt, back.historySince, back.joined))
+        for (finished in listOf(bad.copy(ticket = "0 / 500"), bad.copy(deadline = "Ended"))) assertEquals(finished, GiveawayInfo.repairEmptyRead(finished))
+        for ((a, b) in listOf(good to bad, bad to good)) {
+            val m = SyncMerger.merge(AppData(items = listOf(a)), AppData(items = listOf(b))).mergedData.items.single()
+            assertEquals(listOf("active", "672 / 1000", "41", "10\$", "JAN 7, 2099", null), listOf(m.status, m.ticket, m.participants, m.minimumDeposit, m.deadline, m.historySince))
+        }
+    }
+
+    @Test
+    fun serverLimit_isShared_slowsDown_andRecovers() = kotlinx.coroutines.runBlocking {
+        val limiter = ServerLimiter()
+        val now = java.util.concurrent.atomic.AtomicInteger(); val peak = java.util.concurrent.atomic.AtomicInteger()
+        kotlinx.coroutines.withTimeout(20_000) {
+            kotlinx.coroutines.coroutineScope {
+                repeat(60) {
+                    launch(kotlinx.coroutines.Dispatchers.IO) {
+                        limiter.enter()
+                        val n = now.incrementAndGet(); peak.updateAndGet { maxOf(it, n) }
+                        kotlinx.coroutines.delay(5)
+                        now.decrementAndGet(); limiter.exit(false)
+                    }
+                }
+            }
+        }
+        assertTrue(peak.get() in 2..ServerLimiter.MAX_AT_ONCE)
+        assertEquals(0, limiter.active)
+
+        val slow = ServerLimiter()
+        repeat(8) { slow.enter() }
+        assertTrue(slow.exit(true, 0))
+        assertFalse(slow.exit(true, 1000)) // failed together: one sign of trouble
+        assertEquals(4, slow.limit)
+        slow.exit(true, 10_000); slow.exit(true, 20_000)
+        assertEquals(ServerLimiter.MIN_AT_ONCE, slow.limit)
+        // A cancelled wait leaves no place taken.
+        val waiter = launch { slow.enter() }
+        kotlinx.coroutines.yield(); waiter.cancel(); waiter.join()
+        repeat(4) { slow.exit(false, 30_000) }
+        assertEquals(0, slow.active)
+        kotlinx.coroutines.withTimeout(10_000) { repeat(100) { slow.enter(); slow.exit(false, 40_000) } }
+        assertEquals(ServerLimiter.MAX_AT_ONCE, slow.limit)
+        assertTrue(ServerLimiter.forServer("192.0.2.1") === ServerLimiter.forServer("192.0.2.1"))
+        assertFalse(ServerLimiter.forServer("192.0.2.1") === ServerLimiter.forServer("192.0.2.2"))
+        assertEquals(null, ServerLimiter.forUrl("https://www.youtube.com/watch?v=1"))
     }
 
     @Test

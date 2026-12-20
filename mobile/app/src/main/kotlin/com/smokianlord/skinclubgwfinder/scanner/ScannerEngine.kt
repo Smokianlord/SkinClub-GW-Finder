@@ -66,6 +66,7 @@ object ScannerEngine {
     private const val MAX_PAGE_BYTES = 1024 * 1024
     private const val MAX_DISCOVERY_BYTES = 2 * 1024 * 1024
     private const val FETCH_ATTEMPTS = 3
+    private const val SLOW_SITE_MESSAGE = "Site took too long to answer"
 
     val scanMutex = Mutex()
     private val hostGatesLock = Any()
@@ -244,11 +245,17 @@ object ScannerEngine {
     ): PageFetch = withContext(Dispatchers.IO) {
         val gate = hostGate(url, settings.perHostConcurrency)
         gate.withPermit {
+            val server = ServerLimiter.forUrl(url)
             var lastEx: Exception? = null
             for (attempt in 1..FETCH_ATTEMPTS) {
                 var retry = false
+                // The place at the server is held only while a request runs, not during the pause before a retry.
+                var struggled = false
+                server?.enter()
                 try {
                     val result = executeHttpGet(url, maxBytes, requireSameUrl, settings.httpTimeoutSeconds * 1000)
+                    struggled = result.status == 429 || result.status >= 500 ||
+                        (result.body != null && ScannerParsing.isEmptyPage(result.body))
                     if ((result.status == 429 || result.status >= 500) && attempt < FETCH_ATTEMPTS) {
                         retry = true
                     } else {
@@ -256,12 +263,19 @@ object ScannerEngine {
                     }
                 } catch (e: CancellationException) {
                     throw e
-                } catch (e: IOException) {
-                    lastEx = e
+                } catch (e: java.net.SocketTimeoutException) {
+                    lastEx = IOException(SLOW_SITE_MESSAGE, e)
                     retry = true
+                    struggled = true
                 } catch (e: Exception) {
                     lastEx = e
                     retry = true
+                    // An unknown address is not the server struggling; a dropped connection is.
+                    struggled = e is IOException && e !is java.net.UnknownHostException
+                } finally {
+                    if (server != null && server.exit(struggled)) {
+                        ActivityLog.write("SLOW", "The giveaway server is struggling; now asking for ${server.limit} pages at once")
+                    }
                 }
                 if (retry && attempt == FETCH_ATTEMPTS && lastEx != null) throw lastEx
                 if (retry) delay(400L * attempt * attempt)
@@ -410,6 +424,11 @@ object ScannerEngine {
                 }
                 val html = fetched.body.orEmpty()
                 val p = ScannerParsing.parsePage(html)
+                if (p.emptyPage) {
+                    // Everything saved stays as it is, and the page is tried again like a busy site.
+                    item = item.copy(error = "The site is showing an empty page (0/0 tickets); saved numbers were kept", unreachable = true)
+                    return@withPermit item
+                }
                 var promo = GiveawayInfo.entryCodeOrDash(p.promoCode, item.url)
                 var minDep = if (p.promoCode != "-" && promo == "-") "-" else p.minimumDeposit
                 var deadline = p.deadline
@@ -993,7 +1012,7 @@ object ScannerEngine {
                     throttle.withPermit {
                         try {
                             val f = fetchPage(items[idx].url, MAX_PAGE_BYTES, true, settings)
-                            if (f.status in 200..299 && f.body != null) WinCheck.parseWinners(f.body) else null
+                            if (f.status in 200..299 && f.body != null && !ScannerParsing.isEmptyPage(f.body)) WinCheck.parseWinners(f.body) else null
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             null

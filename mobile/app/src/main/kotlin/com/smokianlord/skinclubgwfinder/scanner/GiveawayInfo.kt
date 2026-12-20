@@ -216,6 +216,21 @@ object GiveawayInfo {
         return best.values.toList()
     }
 
+    /**
+     * v2.5.2 and older read the site's empty template (0/0 tickets, 0 people, 0$, no end date) as "sold out" and
+     * moved running giveaways to History, which Refresh never reads again. Such an entry goes back to running with
+     * its false numbers cleared, so the next Refresh or sync fills in the real ones.
+     */
+    fun repairEmptyRead(item: GiveawayItem): GiveawayItem {
+        val empty = item.status.equals("ended", ignoreCase = true) && item.ticket.replace(" ", "") == "0/0" && !hasValue(item.deadline)
+        if (!empty) return item
+        return item.copy(
+            status = "active", ticket = "-", participants = null,
+            minimumDeposit = if (item.minimumDeposit.trim() == "0$") "-" else item.minimumDeposit,
+            readAt = null, historySince = null, winIdentity = null
+        )
+    }
+
     fun repairEntryCodes(data: AppData): Pair<AppData, Boolean> {
         var changed = false
         val tokens = HashMap<String, String>()

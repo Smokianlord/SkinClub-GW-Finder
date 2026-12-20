@@ -24,12 +24,12 @@ object SyncMerger {
         val localByKey = LinkedHashMap<String, GiveawayItem>()
         for (item in local.items) {
             val k = GiveawayInfo.giveawayKey(item.url)
-            if (k.isNotEmpty()) localByKey[k] = item
+            if (k.isNotEmpty()) localByKey[k] = GiveawayInfo.repairEmptyRead(item)
         }
         val remoteByKey = LinkedHashMap<String, GiveawayItem>()
         for (item in remote.items) {
             val k = GiveawayInfo.giveawayKey(item.url)
-            if (k.isNotEmpty()) remoteByKey[k] = item
+            if (k.isNotEmpty()) remoteByKey[k] = GiveawayInfo.repairEmptyRead(item)
         }
 
         val allKeys = LinkedHashSet<String>().apply {

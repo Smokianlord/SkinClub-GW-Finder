@@ -105,6 +105,8 @@ namespace SkinClubGiveawayDesktop
         public int? Remaining;
         public int? Total;
         public string Participants = "-";
+        // The site's empty template (0/0 tickets, no end date), served while its data is unavailable.
+        public bool EmptyPage;
     }
 
     public class RenderedFields

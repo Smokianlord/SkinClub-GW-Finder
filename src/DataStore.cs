@@ -67,11 +67,14 @@ namespace SkinClubGiveawayDesktop
                 // Repair metadata contaminated by the old concurrent Chromium/CDP race, and entry
                 // codes overwritten by an ended page's unrelated code (see GiveawayInfo). Keep a
                 // one-time copy of the file before the first repair so nothing is lost.
+                bool emptyReads = GiveawayInfo.RepairEmptyReads(data);
+                string beforeEmptyRepair = DataFile + ".before-empty-page-repair";
+                if (emptyReads && !File.Exists(beforeEmptyRepair)) File.Copy(DataFile, beforeEmptyRepair, false);
                 bool repaired = GiveawayInfo.RepairEntryCodes(data);
                 string beforeRepair = DataFile + ".before-code-repair";
                 if (repaired && !File.Exists(beforeRepair)) File.Copy(DataFile, beforeRepair, false);
                 if (data.ArchivedHosts == null) data.ArchivedHosts = new List<string>();
-                if (repaired || normalized) Save(data);
+                if (repaired || normalized || emptyReads) Save(data);
                 return data;
             }
             catch

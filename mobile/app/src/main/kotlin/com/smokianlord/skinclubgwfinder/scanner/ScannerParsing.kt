@@ -595,6 +595,13 @@ object ScannerParsing {
         return PageMetadata(ticket, participants, statusTagRegex.find(html)?.groupValues?.get(1)?.lowercase().orEmpty(), end)
     }
 
+    /** True for the site's empty 0/0 template on the current design (see [parsePage]). */
+    fun isEmptyPage(html: String): Boolean {
+        val page = readMetadata(html) ?: return false
+        val ticket = page.ticket ?: return false
+        return page.end == null && parseIntDigits(ticket.groupValues[2]) == 0
+    }
+
     fun parsePage(html: String): ParseResult {
         val text = htmlToText(html)
         val page = readMetadata(html)
@@ -604,9 +611,9 @@ object ScannerParsing {
             ?: ticketFallbackRegex.find(text)
             ?: ticketGenericRegex.find(text)
 
-        val remaining = tm?.let { parseIntDigits(it.groupValues[1]) }
-        val total = tm?.let { parseIntDigits(it.groupValues[2]) }
-        val ticket = if (remaining != null && total != null) "$remaining / $total" else "-"
+        var remaining = tm?.let { parseIntDigits(it.groupValues[1]) }
+        var total = tm?.let { parseIntDigits(it.groupValues[2]) }
+        var ticket = if (remaining != null && total != null) "$remaining / $total" else "-"
 
         val decodedHtml = HtmlEntities.decode(html)
         var promoCode = promoCodeFromText(decodedHtml)
@@ -657,6 +664,18 @@ object ScannerParsing {
                     }
                 }
             }
+        }
+
+        // While the site's data is unavailable its pages still answer 200, with 0/0 tickets, 0 people, a 0$
+        // deposit and no end date. That is not a reading: it once moved every running giveaway to History.
+        if (total == 0) {
+            if (if (page != null) page.end == null else !explicitEnded) {
+                return ParseResult("unknown", "-", "-", "-", "-", "-", emptyPage = true)
+            }
+            // With a real end date, 0/0 means there is no ticket limit, not that tickets ran out.
+            ticket = "-"
+            remaining = null
+            total = null
         }
 
         val soldOut = remaining != null && remaining <= 0

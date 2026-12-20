@@ -710,6 +710,83 @@ static class RegressionTests
             Check(synced.Ticket == "383 / 1000", "A scan that finishes after a sync does not undo the sync's newer number");
         }
 
+        // ---- The site's empty 0/0 pages (19 Dec 2026): not a reading, and the entries they damaged come back ----
+        {
+            string emptyLive = "<div class=\"club-tag club-tag--status-live\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/0</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li><p>Minimum deposit 0$</p>", emptyRed = "<div class=\"club-tag club-tag--status-red\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/0</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li>", noLimitZero = "<div class=\"club-tag club-tag--status-live\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">time left</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/0</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li>", soldOutPage = "<div class=\"club-tag club-tag--status-live\">live</div><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">time left</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-07T23:58:00+00:00\"></strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">tickets left</span> <strong class=\"club-metadata__value\">0/500</strong></li><li class=\"club-metadata-list__item\"><span class=\"club-metadata__label\">Participants</span> <strong class=\"club-metadata__value\">0</strong></li>";
+            foreach (string html in new[] { emptyLive, emptyRed })
+            {
+                ParseResult e = Scanner.ParsePage(html);
+                Check(e.EmptyPage && e.Status == "unknown" && e.Ticket == "-" && e.Participants == "-" && e.MinimumDeposit == "-" && Scanner.IsEmptyPage(html),
+                    "Empty site page (0/0 tickets, no end date) is not read as a finished giveaway");
+            }
+            ParseResult z = Scanner.ParsePage(noLimitZero), s = Scanner.ParsePage(soldOutPage);
+            Check(z.Status == "active" && z.Ticket == "-" && !z.EmptyPage && s.Status == "ended" && s.Ticket == "0 / 500",
+                "0/0 with a real end date is a giveaway without a limit, and 0/500 is still sold out");
+
+            Func<GiveawayItem> damaged = delegate { return new GiveawayItem { Creator = "T", Url = "https://tarifa.club/021226/", Status = "ended", Ticket = "0 / 0", Participants = "0",
+                MinimumDeposit = "0$", PromoCode = "LP-T-021226", PrizePool = "2,500$", Deadline = "-", ReadAt = "2026-12-19T17:49:45Z", HistorySince = "2026-12-19T17:49:54Z", Joined = true, JoinedAt = "2026-12-10T00:00:00Z" }; };
+            AppData broken = new AppData(); broken.Items.Add(damaged());
+            broken.Items.Add(new GiveawayItem { Url = "https://a.club/010926/", Status = "ended", Ticket = "0 / 500", Deadline = "-" });
+            broken.Items.Add(new GiveawayItem { Url = "https://b.club/010926/", Status = "ended", Ticket = "0 / 0", Deadline = "Ended" });
+            bool repairedAny = GiveawayInfo.RepairEmptyReads(broken);
+            GiveawayItem back = broken.Items[0];
+            Check(repairedAny && back.Status == "active" && back.Ticket == "-" && back.MinimumDeposit == "-" && back.ReadAt == null && back.HistorySince == null &&
+                  back.Joined && back.JoinedAt != null && back.PromoCode == "LP-T-021226" && back.PrizePool == "2,500$" &&
+                  broken.Items[1].Status == "ended" && broken.Items[2].Status == "ended" && !GiveawayInfo.RepairEmptyReads(broken),
+                "Giveaways ended by an empty site page go back to running and keep Joined, code and prize; finished ones stay finished");
+
+            MethodInfo mergeDicts = typeof(WirelessSyncService).GetMethod("MergeDicts", BindingFlags.NonPublic | BindingFlags.Static);
+            Func<bool, Dictionary<string, object>> one = delegate(bool bad)
+            {
+                return new Dictionary<string, object> { { "Quizzes", new List<object>() }, { "Items", new List<object> { new Dictionary<string, object> {
+                    { "Creator", "T" }, { "Url", "https://tarifa.club/021226/" }, { "Status", bad ? "ended" : "active" }, { "Ticket", bad ? "0 / 0" : "672 / 1000" }, { "Participants", bad ? "0" : "41" },
+                    { "MinimumDeposit", bad ? "0$" : "10$" }, { "Deadline", bad ? "-" : "JAN 7, 2099" }, { "HistorySince", bad ? "2026-12-19T17:49:54Z" : null },
+                    { "ReadAt", bad ? "2026-12-19T17:49:45Z" : "2026-12-16T19:23:40Z" }, { "LastChecked", bad ? "2026-12-19T17:49:45Z" : "2026-12-16T19:23:40Z" } } } } };
+            };
+            foreach (bool pcBad in new[] { true, false })
+            {
+                object r = mergeDicts.Invoke(null, new object[] { one(pcBad), one(!pcBad), new Dictionary<string, object>(), new Dictionary<string, object>(), "SCU-TEST", "dev" });
+                Dictionary<string, object> m = (Dictionary<string, object>)((List<object>)((Dictionary<string, object>)r.GetType().GetField("Data").GetValue(r))["Items"])[0];
+                Check((string)m["Status"] == "active" && (string)m["Ticket"] == "672 / 1000" && (string)m["Participants"] == "41" && (string)m["MinimumDeposit"] == "10$" && (string)m["Deadline"] == "JAN 7, 2099" && m["HistorySince"] == null,
+                    "Sync: the real numbers win over an empty site page (" + (pcBad ? "PC" : "phone") + " damaged)");
+            }
+        }
+
+        // ---- One server behind all creator sites: a shared limit that slows down when the server struggles ----
+        {
+            ServerLimiter limiter = new ServerLimiter();
+            int now = 0, peak = 0, done = 0;
+            object counter = new object();
+            List<Task> jobs = new List<Task>();
+            for (int i = 0; i < 60; i++)
+                jobs.Add(Task.Run(async delegate
+                {
+                    await limiter.EnterAsync();
+                    lock (counter) { now++; peak = Math.Max(peak, now); }
+                    await Task.Delay(5);
+                    lock (counter) { now--; done++; }
+                    limiter.Exit(false);
+                }));
+            bool finished = Task.WaitAll(jobs.ToArray(), 20000);
+            Check(finished && done == 60 && peak <= ServerLimiter.MaxAtOnce && peak > 1 && limiter.Running == 0,
+                "Server limit: 60 page checks all finish with at most 8 at the server at once");
+
+            ServerLimiter slow = new ServerLimiter();
+            DateTime t0 = new DateTime(2026, 12, 20, 0, 0, 0, DateTimeKind.Utc);
+            for (int i = 0; i < 8; i++) slow.EnterAsync().Wait();
+            bool first = slow.Exit(true, t0), sameMoment = slow.Exit(true, t0.AddSeconds(1));
+            Check(first && !sameMoment && slow.Limit == 4, "Server limit: requests that fail together slow it down once, to half");
+            slow.Exit(true, t0.AddSeconds(10)); slow.Exit(true, t0.AddSeconds(20));
+            Check(slow.Limit == ServerLimiter.MinAtOnce && slow.Running == 4 && !slow.EnterAsync().IsCompleted,
+                "Server limit: it never goes below 2, and new requests wait while too many are still running");
+            for (int i = 0; i < 4; i++) slow.Exit(false, t0.AddSeconds(30));
+            for (int i = 0; i < 100; i++) { Task turn = slow.EnterAsync(); if (turn.Wait(5000)) slow.Exit(false, t0.AddSeconds(40)); }
+            Check(slow.Limit == ServerLimiter.MaxAtOnce, "Server limit: it returns to full speed after good answers");
+            Check(ServerLimiter.ForServer("192.0.2.1") == ServerLimiter.ForServer("192.0.2.1") && ServerLimiter.ForServer("192.0.2.1") != ServerLimiter.ForServer("192.0.2.2") &&
+                  ServerLimiter.ForUrlAsync("https://www.youtube.com/watch?v=1").Result == null && ServerLimiter.ForUrlAsync("https://steamcommunity.com/id/x").Result == null,
+                "Server limit: sites at one address share it, and other websites are not affected");
+        }
+
         // ---- Wins: a Steam name learns the Steam ID, so pages showing an older name still count ----
         {
             Func<string, string, GiveawayWinner> win = delegate(string id, string nick) { return new GiveawayWinner { SteamId = id, Nickname = nick, Prize = "AK-47 | Redline" }; };

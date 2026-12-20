@@ -105,6 +105,33 @@ namespace SkinClubGiveawayDesktop
             return Recency(a) > Recency(b);
         }
 
+        // v2.5.2 and older read the site's empty template (0/0 tickets, 0 people, 0$, no end date) as "sold out"
+        // and moved running giveaways to History, which Refresh never reads again. Such an entry goes back to
+        // running with its false numbers cleared, so the next Refresh or sync fills in the real ones.
+        public static bool IsEmptyRead(string status, string ticket, string deadline)
+        {
+            return string.Equals(status, "ended", StringComparison.OrdinalIgnoreCase) && (ticket ?? "").Replace(" ", "") == "0/0" &&
+                (string.IsNullOrWhiteSpace(deadline) || deadline.Trim() == "-");
+        }
+
+        public static bool RepairEmptyReads(AppData data)
+        {
+            bool changed = false;
+            foreach (GiveawayItem item in data.Items)
+            {
+                if (item == null || !IsEmptyRead(item.Status, item.Ticket, item.Deadline)) continue;
+                item.Status = "active";
+                item.Ticket = "-";
+                item.Participants = null;
+                if ((item.MinimumDeposit ?? "").Trim() == "0$") item.MinimumDeposit = "-";
+                item.ReadAt = null;
+                item.HistorySince = null;
+                item.WinIdentity = null;
+                changed = true;
+            }
+            return changed;
+        }
+
         // Fixes saved entries whose promocode was overwritten by an ended page's unrelated code.
         // Where the creator's code pattern is known from another giveaway (LP-<NAME>-<slug>), the
         // missing entry code of an ended giveaway is rebuilt from it. Returns true if anything changed.

@@ -318,6 +318,8 @@ namespace SkinClubGiveawayDesktop
             {
                 PageFetch f = await FetchPageAsync(url, MaxPageBytes, true);
                 if (f.Status < 200 || f.Status > 299 || f.Body == null) return null;
+                // The site's empty template has no winners list yet; it must not count as "checked, not won".
+                if (IsEmptyPage(f.Body)) return null;
                 return ParseWinners(f.Body);
             }
             catch (Exception ex)

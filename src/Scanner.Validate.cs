@@ -54,6 +54,13 @@ namespace SkinClubGiveawayDesktop
                     }
                     string html = fetched.Body;
                     ParseResult p = ParsePage(html);
+                    if (p.EmptyPage)
+                    {
+                        // Everything saved stays as it is, and the page is tried again like a busy site.
+                        item.Error = "The site is showing an empty page (0/0 tickets); saved numbers were kept";
+                        item.Unreachable = true;
+                        return item;
+                    }
                     item.Status = p.Status;
                     item.Ticket = p.Ticket;
                     if (HasValue(p.Participants)) item.Participants = p.Participants;

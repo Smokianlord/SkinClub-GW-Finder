@@ -633,6 +633,21 @@ namespace SkinClubGiveawayDesktop
             return page;
         }
 
+        private static ParseResult EmptyPageResult()
+        {
+            return new ParseResult
+            {
+                Status = "unknown", Ticket = "-", PromoCode = "-", MinimumDeposit = "-", PrizePool = "-", Deadline = "-", EmptyPage = true
+            };
+        }
+
+        // True for the site's empty 0/0 template on the current design (see ParsePage).
+        internal static bool IsEmptyPage(string html)
+        {
+            PageMetadata page = ReadMetadata(html);
+            return page.Found && !page.End.HasValue && page.Ticket.Success && ParseInt(page.Ticket.Groups[2].Value) == 0;
+        }
+
         public static ParseResult ParsePage(string html)
         {
             string text = HtmlToText(html);
@@ -719,6 +734,17 @@ namespace SkinClubGiveawayDesktop
                     if (!hasLiveDeadlineSignal && DeadlineLineRegex.IsMatch(text))
                         hasLiveDeadlineSignal = true;
                 }
+            }
+
+            // While the site's data is unavailable its pages still answer 200, with 0/0 tickets, 0 people, a 0$
+            // deposit and no end date. That is not a reading: it once moved every running giveaway to History.
+            if (total.HasValue && total.Value == 0)
+            {
+                if (page.Found ? !page.End.HasValue : !explicitEnded) return EmptyPageResult();
+                // With a real end date, 0/0 means there is no ticket limit, not that tickets ran out.
+                ticket = "-";
+                remaining = null;
+                total = null;
             }
 
             bool soldOut = remaining.HasValue && remaining.Value <= 0;

@@ -198,7 +198,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val active = currentActiveProfile()
             ActivityLog.write(
                 "APP",
-                "Ready (Mobile v2.5.2). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
+                "Ready (Mobile v2.5.3). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
             )
             _uiState.update { it.copy(statusText = "Ready") }
             refreshWirelessServerState()

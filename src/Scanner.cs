@@ -272,6 +272,7 @@ namespace SkinClubGiveawayDesktop
         }
 
         private const int FetchAttempts = 3;
+        internal const string SlowSiteMessage = "Site took too long to answer";
         private static readonly Dictionary<string, SemaphoreSlim> HostGates = new Dictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
 
         // Many checks against one site at once make it slow or drop connections, and a dropped
@@ -301,15 +302,20 @@ namespace SkinClubGiveawayDesktop
             await gate.WaitAsync();
             try
             {
+                ServerLimiter server = await ServerLimiter.ForUrlAsync(url);
                 Exception last = null;
                 for (int attempt = 1; attempt <= FetchAttempts; attempt++)
                 {
                     bool retry = false;
+                    // The place at the server is held only while a request runs, not during the pause before a retry.
+                    bool struggled = false;
+                    if (server != null) await server.EnterAsync();
                     try
                     {
                         using (HttpResponseMessage r = await Client.GetAsync(url, HttpCompletionOption.ResponseHeadersRead))
                         {
                             int code = (int)r.StatusCode;
+                            struggled = code == 429 || code >= 500;
                             if ((code == 429 || code >= 500) && attempt < FetchAttempts) retry = true;
                             else
                             {
@@ -317,13 +323,20 @@ namespace SkinClubGiveawayDesktop
                                 // A giveaway page that redirects elsewhere is not that giveaway: skip its body.
                                 if (r.IsSuccessStatusCode && (!requireSameUrl || string.Equals(GiveawayKey(url), GiveawayKey(fetched.FinalUrl), StringComparison.OrdinalIgnoreCase)))
                                     fetched.Body = await ReadBodyCappedAsync(r, maxBytes);
+                                if (fetched.Body != null && IsEmptyPage(fetched.Body)) struggled = true;
                                 return fetched;
                             }
                         }
                     }
                     catch (HttpRequestException ex) { last = ex; retry = true; }
-                    catch (TaskCanceledException ex) { last = ex; retry = true; } // HttpClient timeout
-                    catch (IOException ex) { last = ex; retry = true; }
+                    // HttpClient reports its timeout as "A task was canceled", which says nothing to a reader of the log.
+                    catch (TaskCanceledException ex) { last = new TimeoutException(SlowSiteMessage, ex); retry = true; struggled = true; }
+                    catch (IOException ex) { last = ex; retry = true; struggled = true; }
+                    finally
+                    {
+                        if (server != null && server.Exit(struggled))
+                            ActivityLog.Write("SLOW", "The giveaway server is struggling; now asking for " + server.Limit + " pages at once");
+                    }
                     if (retry && attempt == FetchAttempts && last != null) throw last;
                     if (retry) await Task.Delay(400 * attempt * attempt);
                 }

@@ -1052,6 +1052,21 @@ namespace SkinClubGiveawayDesktop
             return mTime == pTime && AsStr(m, "Status") != "unknown" && AsStr(p, "Status") == "unknown";
         }
 
+        // A device still on an older version may send entries damaged by the site's empty pages.
+        private static Dictionary<string, object> RepairEmptyRead(Dictionary<string, object> item)
+        {
+            if (!GiveawayInfo.IsEmptyRead(AsStr(item, "Status"), AsStr(item, "Ticket"), AsStr(item, "Deadline"))) return item;
+            Dictionary<string, object> fixedItem = new Dictionary<string, object>(item);
+            fixedItem["Status"] = "active";
+            fixedItem["Ticket"] = "-";
+            fixedItem["Participants"] = null;
+            if ((AsStr(item, "MinimumDeposit") ?? "").Trim() == "0$") fixedItem["MinimumDeposit"] = "-";
+            fixedItem["ReadAt"] = null;
+            fixedItem["HistorySince"] = null;
+            fixedItem["WinIdentity"] = null;
+            return fixedItem;
+        }
+
         private static DictMergeResult MergeDicts(
             Dictionary<string, object> pcData,
             Dictionary<string, object> mobileData,
@@ -1065,13 +1080,13 @@ namespace SkinClubGiveawayDesktop
             foreach (Dictionary<string, object> i in ExtractList(pcData, "Items"))
             {
                 string k = GiveawayKey(AsStr(i, "Url"));
-                if (!string.IsNullOrEmpty(k) && !pcMap.ContainsKey(k)) pcMap[k] = i;
+                if (!string.IsNullOrEmpty(k) && !pcMap.ContainsKey(k)) pcMap[k] = RepairEmptyRead(i);
             }
             Dictionary<string, Dictionary<string, object>> mobMap = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
             foreach (Dictionary<string, object> i in ExtractList(mobileData, "Items"))
             {
                 string k = GiveawayKey(AsStr(i, "Url"));
-                if (!string.IsNullOrEmpty(k) && !mobMap.ContainsKey(k)) mobMap[k] = i;
+                if (!string.IsNullOrEmpty(k) && !mobMap.ContainsKey(k)) mobMap[k] = RepairEmptyRead(i);
             }
 
             List<string> allKeys = pcMap.Keys.Union(mobMap.Keys, StringComparer.OrdinalIgnoreCase).ToList();
