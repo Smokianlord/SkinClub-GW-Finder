@@ -151,7 +151,9 @@ namespace SkinClubGiveawayDesktop
                         // Only let rendered timer data alter the deadline/status for a page that
                         // was parsed as active. For ended/unknown pages we are here solely to
                         // backfill metadata, avoiding the old deadline reclassification problem.
-                        if (activePage && rendered.Deadline != "-")
+                        // A date written into the page wins: a browser shows it in this computer's time
+                        // zone, where an end at 23:59 UTC can be the next day.
+                        if (activePage && !deadlineFromPage && rendered.Deadline != "-")
                         {
                             item.Deadline = rendered.Deadline;
                             if (string.Equals(rendered.Deadline, "Ended", StringComparison.OrdinalIgnoreCase))

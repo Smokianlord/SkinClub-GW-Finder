@@ -70,6 +70,15 @@ class WinsAndSyncTests {
     }
 
     @Test
+    fun newCreators_codeWithoutLeadingZero_andThaiPage() {
+        val n = ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-live\">ao vivo</div><span class=\"club-metadata__label\">tempo restante</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-12-20T23:59:00+00:00\"></strong><span class=\"club-label__text\">prêmio total do sorteio \$1,500</span><div>usar código promocional</div><p>Recarregue seu saldo a partir de US\$10 usando o código promocional</p><div>LP-NERDZITO-21126</div><a href=\"/link?utm_promo=LP-MBY4LRXCN4UE\">x</a>")
+        assertEquals(listOf("LP-NERDZITO-21126", "10\$", "DEC 20, 2099"), listOf(n.promoCode, n.minimumDeposit, n.deadline))
+        assertTrue(GiveawayInfo.isEntryCodeFor(n.promoCode, "https://nerdzito.club/021126/"))
+        val t = ScannerParsing.parsePage("<div class=\"club-tag club-tag--status-live\">live</div><span class=\"club-metadata__label\">เวลาที่เหลือ</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-20T23:59:00+00:00\"></strong><span class=\"club-metadata__label\">ตั๋วที่เหลือ</span> <strong class=\"club-metadata__value\">350/350</strong><span class=\"club-label__text\">เงินรางวัลรวมกิจกรรม \$700</span><p>เติมเงินเข้าบัญชีตั้งแต่ \$5 ขึ้นไป ด้วยโค้ดโปรโมชัน</p><div>LP-LOVEBUP-011226</div>")
+        assertEquals(listOf("active", "350 / 350", "LP-LOVEBUP-011226", "5\$", "700\$"), listOf(t.status, t.ticket, t.promoCode, t.minimumDeposit, t.prizePool))
+    }
+
+    @Test
     fun sync_newestRealReadWins_notTheNewestAttempt() {
         val early = "2026-12-14T03:06:00Z"; val mid = "2026-12-14T12:00:00Z"; val late = "2026-12-14T15:09:00Z"
         fun side(ticket: String, people: String?, read: String?, tried: String) = AppData(items = listOf(GiveawayItem(creator = "T",
@@ -249,7 +258,7 @@ class WinsAndSyncTests {
             items = listOf(GiveawayItem(creator = "Mc", url = "https://mcnasty.club/011126/", status = "active"),
                 GiveawayItem(creator = "New", url = "https://brandnewsite.club/011126/", status = "active")),
             archivedHosts = listOf("mcnasty.club")))
-        assertTrue("mcnasty.club" !in pending && "brandnewsite.club" in pending && "thewindoh.club" in pending)
+        assertTrue("mcnasty.club" !in pending && "brandnewsite.club" in pending && "thewindoh.club" in pending && "nerdzito.club" in pending)
     }
 
     @Test

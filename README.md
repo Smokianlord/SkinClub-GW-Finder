@@ -2,10 +2,10 @@
 
 # SkinClub GW Finder
 
-**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.3`)**
+**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.4`)**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(.NET%204.8)-5426FF?style=for-the-badge&logo=windows)](SkinClubGWFinder.exe)
-[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.3)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.4)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
 [![Release](https://img.shields.io/github/v/release/Smokianlord/SkinClub-GW-Finder?style=for-the-badge&color=00E5FF)](https://github.com/Smokianlord/SkinClub-GW-Finder/releases)
 
 Track active SkinClub creator giveaways and community quizzes across any language, see ticket odds, deposits, prize pools, and deadlines at a glance, and sync seamlessly between Windows PC and Android over Wi-Fi QR pairing.
@@ -55,7 +55,7 @@ Built natively in **Kotlin + Jetpack Compose** inside [`mobile/`](mobile/), the 
 ## Windows Desktop Features
 
 ### Finding & Reading Giveaways
-- **Deep Search:** Searches Telegram, YouTube, web results, and ~50 built-in creator domains automatically probing current and upcoming monthly giveaway dates, plus newly discovered creators learned from added links.
+- **Deep Search:** Searches Telegram, YouTube, web results, and 83 built-in creator domains automatically probing current and upcoming monthly giveaway dates, plus newly discovered creators learned from added links.
 - **Multi-Language Support:** Parses giveaways in English, Spanish, Portuguese, Turkish, Arabic, Russian, and more — extracting prize pools, tickets left, dated STEP 2 entry promocodes, normalized USD minimum deposits (e.g. `2$`), and live countdown deadlines.
 - **Quizzes Tab:** Tracks live & recently closed `community.skin.club` quizzes with 1st-place prize, participant count, and exact end time ordering.
 - **Won Tab:** Add your Steam profile link or name in Settings; every ended giveaway's winners list is checked and each skin you won is listed with a copy button, in a column that widens to fit the full name.

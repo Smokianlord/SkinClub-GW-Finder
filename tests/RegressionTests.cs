@@ -221,7 +221,7 @@ static class RegressionTests
         pendingData.Items.Add(new GiveawayItem { Creator = "New", Url = "https://brandnewsite.club/011126/", Status = "active" });
         pendingData.ArchivedHosts.Add("mcnasty.club");
         System.Collections.Generic.Dictionary<string, string> pendingSites = Scanner.PendingArchiveSites(pendingData);
-        Check(!pendingSites.ContainsKey("mcnasty.club") && pendingSites.ContainsKey("brandnewsite.club") && pendingSites.ContainsKey("thewindoh.club"),
+        Check(!pendingSites.ContainsKey("mcnasty.club") && pendingSites.ContainsKey("brandnewsite.club") && pendingSites.ContainsKey("thewindoh.club") && pendingSites.ContainsKey("nerdzito.club"),
             "Sites still to search for old giveaways: new and built-in sites, not ones already done");
         DateTime nowUtc = new DateTime(2026, 12, 11, 0, 0, 0, DateTimeKind.Utc);
         Check(GiveawayInfo.FirstSeenEnded("https://mcnasty.club/010726/", nowUtc) == new DateTime(2026, 8, 1, 0, 0, 0, DateTimeKind.Utc) &&
@@ -676,6 +676,15 @@ static class RegressionTests
             List<GiveawayWinner> drawn = Scanner.ParseWinners(ar);
             Check(drawn.Count == 1 && drawn[0].SteamId == "76561190000000042" && drawn[0].Nickname == "Finding Dori" && drawn[0].Prize == "★ Skeleton Knife | Doppler (Factory New) Phase 2",
                 "New page design: winners are read and people without a prize are skipped");
+        }
+
+        // ---- Creators added December 2026: a code without its leading zero, and a Thai page ----
+        {
+            ParseResult nerdzito = Scanner.ParsePage("<div class=\"club-tag club-tag--status-live\">ao vivo</div><span class=\"club-metadata__label\">tempo restante</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-12-20T23:59:00+00:00\"></strong><span class=\"club-label__text\">prêmio total do sorteio $1,500</span><div>usar código promocional</div><p>Recarregue seu saldo a partir de US$10 usando o código promocional</p><div>LP-NERDZITO-21126</div><a href=\"/link?utm_promo=LP-MBY4LRXCN4UE\">x</a>"), thai = Scanner.ParsePage("<div class=\"club-tag club-tag--status-live\">live</div><span class=\"club-metadata__label\">เวลาที่เหลือ</span> <strong class=\"club-metadata__value\" data-countdown-short=\"2099-01-20T23:59:00+00:00\"></strong><span class=\"club-metadata__label\">ตั๋วที่เหลือ</span> <strong class=\"club-metadata__value\">350/350</strong><span class=\"club-label__text\">เงินรางวัลรวมกิจกรรม $700</span><p>เติมเงินเข้าบัญชีตั้งแต่ $5 ขึ้นไป ด้วยโค้ดโปรโมชัน</p><div>LP-LOVEBUP-011226</div>");
+            Check(nerdzito.PromoCode == "LP-NERDZITO-21126" && GiveawayInfo.IsEntryCodeFor(nerdzito.PromoCode, "https://nerdzito.club/021126/") && nerdzito.MinimumDeposit == "10$" && nerdzito.Deadline == "DEC 20, 2099",
+                "An entry code written without the date's leading zero is read, with its deposit");
+            Check(thai.Status == "active" && thai.Ticket == "350 / 350" && thai.PromoCode == "LP-LOVEBUP-011226" && thai.MinimumDeposit == "5$" && thai.PrizePool == "700$",
+                "A Thai giveaway page is read: tickets, code, deposit and prize pool");
         }
 
         // ---- Sync: the newest real page read wins, not the newest attempt ----

@@ -129,7 +129,7 @@ object ScannerParsing {
     )
 
     private val datedEntryCodeRegex = Regex(
-        """(?<![A-Za-z0-9_-])LP-[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*-\d{6}(?![A-Za-z0-9_-])""",
+        """(?<![A-Za-z0-9_-])LP-[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*-\d{5,6}(?![A-Za-z0-9_-])""",
         RegexOption.IGNORE_CASE
     )
     private val promoQueryRegex = Regex(
@@ -165,7 +165,7 @@ object ScannerParsing {
         RegexOption.IGNORE_CASE
     )
     private val depositContextRegex = Regex(
-        """replenish|refill|top[ \t-]*up|deposit|recharge|balance|add\s+(?:funds|money)|fund\s+(?:your\s+)?balance|load\s+(?:your\s+)?balance|recarg(?:a|ar|ue)|saldo|dep[oó]sito|depositar|ingres(?:a|ar)|recarregar|carregar\s+saldo|recharg(?:e|er)|solde|einzahl(?:en|ung)|guthaben|bakiye|y[üu]kle|yat[ıi]r|رصيد|إيداع|ايداع|شحن|اشحن|пополн|депозит|баланс""",
+        """replenish|refill|top[ \t-]*up|deposit|recharge|balance|add\s+(?:funds|money)|fund\s+(?:your\s+)?balance|load\s+(?:your\s+)?balance|recarg(?:a|ar|ue)|saldo|dep[oó]sito|depositar|ingres(?:a|ar)|recarregar|carregar\s+saldo|recharg(?:e|er)|solde|einzahl(?:en|ung)|guthaben|bakiye|y[üu]kle|yat[ıi]r|رصيد|إيداع|ايداع|شحن|اشحن|пополн|депозит|баланс|เติมเงิน|ฝากเงิน""",
         RegexOption.IGNORE_CASE
     )
     private val moneyAmountRegex = Regex(

@@ -15,7 +15,8 @@ namespace SkinClubGiveawayDesktop
     public static class GiveawayInfo
     {
         private static readonly Regex UrlSlugRegex = new Regex(@"/(\d{6})(?:/|$|\?)", RegexOptions.Compiled);
-        private static readonly Regex EntryCodeRegex = new Regex(@"^LP-(.+)-(\d{6})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
+        // Some creators drop the date's leading zero: nerdzito.club/021126 uses LP-NERDZITO-21126.
+        private static readonly Regex EntryCodeRegex = new Regex(@"^LP-(.+)-(\d{5,6})$", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
         public static string UrlSlug(string url)
         {

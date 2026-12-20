@@ -11,7 +11,8 @@ import java.util.Locale
 
 object GiveawayInfo {
     private val urlSlugRegex = Regex("""/(\d{6})(?:/|$|\?)""")
-    private val entryCodeRegex = Regex("""^LP-(.+)-(\d{6})$""", RegexOption.IGNORE_CASE)
+    // Some creators drop the date's leading zero: nerdzito.club/021126 uses LP-NERDZITO-21126.
+    private val entryCodeRegex = Regex("""^LP-(.+)-(\d{5,6})$""", RegexOption.IGNORE_CASE)
     private val datedSuffixRegex = Regex("""-(\d{6})$""")
     private val slugDateFormat = DateTimeFormatter.ofPattern("ddMMyy", Locale.US)
 
@@ -67,7 +68,39 @@ object GiveawayInfo {
         "TCK10" to "tck10.club",
         "Karrigan" to "karrigan.club",
         "Theasylum" to "theasylum.club",
-        "Thewindoh" to "thewindoh.club"
+        "Thewindoh" to "thewindoh.club",
+        // Found December 2026 by looking up creator names on the shared giveaway server.
+        "BLACK" to "blackcs.club",
+        "Deni" to "deni.club",
+        "Guizzi" to "guizzi.club",
+        "Hexawi" to "hexawi.club",
+        "HOLMESO" to "holmeso.club",
+        "KASSAD" to "kassadcs2.club",
+        "LIONHEARTZ CS" to "lionheartzcs.club",
+        "LousyBucket" to "lousybucket.club",
+        "LoveBup" to "lovebup.club",
+        "Nerdzito" to "nerdzito.club",
+        "peacemaker" to "thepeacemaker.club",
+        "SAVAGECS" to "savagecs.club",
+        "SrzRox" to "srzrox.club",
+        "TodoCS2" to "todocs2.club",
+        "togsfps" to "togsfps.club",
+        "AustinCS" to "austincs.club",
+        "Freakazoid" to "thefreakazoid.club",
+        "oAlexCS" to "oalexcs.club",
+        "ValGang" to "valgang.club",
+        "AdilsWrld" to "adilswrld.club",
+        "MattCS" to "mattcs.club",
+        "LUCAS1" to "thelucas.club",
+        "michel" to "themichel.club",
+        "NANO" to "thenano.club",
+        "roman" to "theromans.club",
+        "Trippy" to "thetrippy.club",
+        "Zelicon" to "zelicon.club",
+        "DAVOS" to "thedavos.club",
+        "ESA" to "theesa.club",
+        "Snake" to "thesnake.club",
+        "vini" to "thevini.club"
     )
 
     private val domainCreators: Map<String, String> = buildMap {

@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.5.4] - 2026-12-21
+
+### New creators (Desktop and Android)
+- 31 creator sites added to the built-in list, now 83: AdilsWrld, AustinCS, BLACK, DAVOS, Deni, ESA, Freakazoid, Guizzi, Hexawi, HOLMESO, KASSAD, LIONHEARTZ CS, LousyBucket, LoveBup, LUCAS1, MattCS, michel, NANO, Nerdzito, oAlexCS, peacemaker, roman, SAVAGECS, Snake, SrzRox, TodoCS2, togsfps, Trippy, ValGang, vini, Zelicon. None of them were linked on Telegram, YouTube or the web, so Deep Search could not find them. The one-time old-giveaway search runs for each of them as well.
+
+### Reading giveaway pages (Desktop and Android)
+- Entry codes that leave out the date's first zero (`LP-NERDZITO-21126` for 021126) are read.
+- The end date written into the page is kept; a browser reading in local time could show it a day late.
+- Thai pages: the minimum deposit is read.
+
 ## [2.5.3] - 2026-12-20
 
 ### Reading giveaway pages (Desktop and Android)

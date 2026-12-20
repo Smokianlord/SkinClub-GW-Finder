@@ -47,7 +47,17 @@ namespace SkinClubGiveawayDesktop
             {"Kryoz", "kryoz.club"}, {"Python", "thepython.club"}, {"JOISPOI24", "joispoi.club"},
             {"Joaco", "joaco.club"}, {"iNoToRiOuS", "inotorious.club"}, {"TCK10", "tck10.club"},
             {"Karrigan", "karrigan.club"}, {"Theasylum", "theasylum.club"},
-            {"Thewindoh", "thewindoh.club"}
+            {"Thewindoh", "thewindoh.club"},
+            // Found December 2026 by looking up creator names on the shared giveaway server.
+            {"BLACK", "blackcs.club"}, {"Deni", "deni.club"}, {"Guizzi", "guizzi.club"},
+            {"Hexawi", "hexawi.club"}, {"HOLMESO", "holmeso.club"}, {"KASSAD", "kassadcs2.club"},
+            {"LIONHEARTZ CS", "lionheartzcs.club"}, {"LousyBucket", "lousybucket.club"}, {"LoveBup", "lovebup.club"},
+            {"Nerdzito", "nerdzito.club"}, {"peacemaker", "thepeacemaker.club"}, {"SAVAGECS", "savagecs.club"},
+            {"SrzRox", "srzrox.club"}, {"TodoCS2", "todocs2.club"}, {"togsfps", "togsfps.club"},
+            {"AustinCS", "austincs.club"}, {"Freakazoid", "thefreakazoid.club"}, {"oAlexCS", "oalexcs.club"}, {"ValGang", "valgang.club"},
+            {"AdilsWrld", "adilswrld.club"}, {"MattCS", "mattcs.club"}, {"LUCAS1", "thelucas.club"}, {"michel", "themichel.club"},
+            {"NANO", "thenano.club"}, {"roman", "theromans.club"}, {"Trippy", "thetrippy.club"}, {"Zelicon", "zelicon.club"},
+            {"DAVOS", "thedavos.club"}, {"ESA", "theesa.club"}, {"Snake", "thesnake.club"}, {"vini", "thevini.club"}
         };
 
         private static readonly Dictionary<string, string> CreatorDomains = BuiltInCreators;

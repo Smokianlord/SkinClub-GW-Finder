@@ -493,7 +493,9 @@ object ScannerEngine {
                         promo = renderedCode
                         if (rendered.minimumDeposit != "-") minDep = rendered.minimumDeposit
                     }
-                    if (activePage && rendered.deadline != "-") {
+                    // A date written into the page wins: a browser shows it in this phone's time zone,
+                    // where an end at 23:59 UTC can be the next day.
+                    if (activePage && !deadlineFromPage && rendered.deadline != "-") {
                         deadline = rendered.deadline
                         if (rendered.deadline.equals("Ended", ignoreCase = true)) {
                             status = "ended"

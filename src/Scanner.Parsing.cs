@@ -41,7 +41,7 @@ namespace SkinClubGiveawayDesktop
         // decorative "use promocode" special-prize CTA; treating the next word
         // after that CTA as a code is what produced bogus values such as SKIN.
         private static readonly Regex DatedEntryCodeRegex = new Regex(
-            @"(?<![A-Za-z0-9_-])LP-[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*-\d{6}(?![A-Za-z0-9_-])",
+            @"(?<![A-Za-z0-9_-])LP-[A-Za-z0-9]+(?:[-_][A-Za-z0-9]+)*-\d{5,6}(?![A-Za-z0-9_-])",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex PromoQueryRegex = new Regex(
             @"(?:utm_promo|promo_code|promocode)\s*=\s*([A-Za-z0-9][A-Za-z0-9_\-]{2,63})",
@@ -74,7 +74,7 @@ namespace SkinClubGiveawayDesktop
         // used near a verified participation promocode so prize values elsewhere
         // on the giveaway page are not mistaken for the deposit requirement.
         private static readonly Regex DepositContextRegex = new Regex(
-            @"replenish|refill|top[ \t-]*up|deposit|recharge|balance|add\s+(?:funds|money)|fund\s+(?:your\s+)?balance|load\s+(?:your\s+)?balance|recarg(?:a|ar|ue)|saldo|dep[oó]sito|depositar|ingres(?:a|ar)|recarregar|carregar\s+saldo|recharg(?:e|er)|solde|einzahl(?:en|ung)|guthaben|bakiye|y[üu]kle|yat[ıi]r|رصيد|إيداع|ايداع|شحن|اشحن|пополн|депозит|баланс",
+            @"replenish|refill|top[ \t-]*up|deposit|recharge|balance|add\s+(?:funds|money)|fund\s+(?:your\s+)?balance|load\s+(?:your\s+)?balance|recarg(?:a|ar|ue)|saldo|dep[oó]sito|depositar|ingres(?:a|ar)|recarregar|carregar\s+saldo|recharg(?:e|er)|solde|einzahl(?:en|ung)|guthaben|bakiye|y[üu]kle|yat[ıi]r|رصيد|إيداع|ايداع|شحن|اشحن|пополн|депозит|баланс|เติมเงิน|ฝากเงิน",
             RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex MoneyAmountRegex = new Regex(
             @"(?:(?:US|CA|AU)?[$€£]\s*[0-9]+(?:[.,][0-9]{1,2})?|[0-9]+(?:[.,][0-9]{1,2})?\s*(?:US[$]|CA[$]|AU[$]|[$€£]|USD|EUR|GBP|USDT|RUB|PLN|BRL|ARS|UAH|BDT|دولار|долл))",
