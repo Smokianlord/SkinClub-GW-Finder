@@ -873,7 +873,9 @@ object ScannerEngine {
                 mergedItems.add(s)
                 byKey[k] = mergedItems.lastIndex
             } else {
-                val live0 = mergedItems[idx]
+                // Results for another Steam profile than the scan's are kept aside, not shown.
+                val live0 = mergedItems[idx].let { it.copy(profileWins = WinCheck.joinProfileWins(it.profileWins, s.profileWins)) }
+                    .let { if (s.winIdentity != null) WinCheck.switchProfile(it, s.winIdentity) else it }
                 val cur = if (s.resultsCheckedAt != null || live0.resultsCheckedAt == null)
                     live0.copy(wonPrize = s.wonPrize, resultsCheckedAt = s.resultsCheckedAt, winIdentity = s.winIdentity) else live0
                 // A sync that arrived while the scan ran may have brought a newer read of this page.
@@ -972,16 +974,22 @@ object ScannerEngine {
         phase = "Checking winners lists for your prizes"
         ActivityLog.write("WINS", "Checking ${due.size} ended giveaway(s) for your prizes")
         val throttle = Semaphore(settings.probeConcurrency)
-        val lists = readWinnersLists(items, due, throttle, settings).toMutableList()
+        // A different Steam profile: its own wins are shown from here on, the other profile's are kept aside.
+        for (idx in due) items[idx] = WinCheck.switchProfile(items[idx], identity)
+        val named = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        val lists = readWinnersLists(items, due, throttle, settings, key, named).toMutableList()
         if (learned == null && key.startsWith("name:")) {
             learned = WinCheck.learnSteamId(key, lists)
+            // No win under this name: taking part is enough to know the account, but only when every ended
+            // giveaway was read and exactly one account has the name.
+                ?: named.singleOrNull()?.takeIf { due.size == items.count { i -> i.status.equals("ended", ignoreCase = true) } }
             if (learned != null) {
                 identity = WinCheck.identityWithLearnedId(key, learned)
                 ActivityLog.write("WINS", "Your Steam name matched one Steam account; pages that show an older name are checked again by it")
                 val read = due.toHashSet()
                 val more = items.indices.filter { it !in read && isDue(it) }
                 if (more.isNotEmpty()) {
-                    lists.addAll(readWinnersLists(items, more, throttle, settings))
+                    lists.addAll(readWinnersLists(items, more, throttle, settings, key, named))
                     due.addAll(more)
                 }
             }
@@ -990,7 +998,7 @@ object ScannerEngine {
         var newWins = 0
         due.forEachIndexed { n, idx ->
             val winners = lists[n] ?: return@forEachIndexed   // page not read: try again next time
-            var item = items[idx].copy(winIdentity = identity)
+            var item = WinCheck.switchProfile(items[idx], identity).copy(winIdentity = identity)
             if (winners.isNotEmpty()) {
                 val prize = winners.filter { WinCheck.isMine(it, key, learned) }.joinToString("; ") { it.prize }
                 if (prize.isNotEmpty() && item.wonPrize.isNullOrEmpty()) {
@@ -1005,7 +1013,8 @@ object ScannerEngine {
     }
 
     private suspend fun readWinnersLists(
-        items: List<GiveawayItem>, indices: List<Int>, throttle: Semaphore, settings: AppSettings
+        items: List<GiveawayItem>, indices: List<Int>, throttle: Semaphore, settings: AppSettings,
+        key: String, named: MutableSet<String>
     ): List<List<WinCheck.Winner>?> {
         checksTotalCounter.addAndGet(indices.size)
         return coroutineScope {
@@ -1014,7 +1023,10 @@ object ScannerEngine {
                     throttle.withPermit {
                         try {
                             val f = fetchPage(items[idx].url, MAX_PAGE_BYTES, true, settings)
-                            if (f.status in 200..299 && f.body != null && !ScannerParsing.isEmptyPage(f.body)) WinCheck.parseWinners(f.body) else null
+                            if (f.status in 200..299 && f.body != null && !ScannerParsing.isEmptyPage(f.body)) {
+                                named.addAll(WinCheck.steamIdsNamed(f.body, key))
+                                WinCheck.parseWinners(f.body)
+                            } else null
                         } catch (e: Exception) {
                             if (e is CancellationException) throw e
                             null

@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Linq;
@@ -26,7 +27,8 @@ namespace SkinClubGiveawayDesktop
     // and their tickets; once it has been drawn, each row is a winner with a link to their Steam
     // profile and the prize they won. Rows that carry a prize are wins; nothing else is.
     // Since December 2026 the table is made of <div class="club-table__row"> rows and a prize has the
-    // skin's picture (club-skin-in-table); ended pages also list everyone else, without a prize.
+    // skin's picture (club-skin-in-table) or, for free coins, the coin icon; ended pages also list everyone
+    // else, without a prize.
     public static partial class Scanner
     {
         private static readonly Regex TableRowRegex = new Regex(@"<tr\b[^>]*>(.*?)</tr>",
@@ -84,14 +86,14 @@ namespace SkinClubGiveawayDesktop
         private static List<GiveawayWinner> ParseDivWinners(string html)
         {
             List<GiveawayWinner> winners = new List<GiveawayWinner>();
-            if (string.IsNullOrEmpty(html) || html.IndexOf("club-skin-in-table", StringComparison.OrdinalIgnoreCase) < 0) return winners;
+            if (string.IsNullOrEmpty(html) || PrizeStart(html) < 0) return winners;
             MatchCollection rows = DivRowRegex.Matches(html);
             for (int n = 0; n < rows.Count; n++)
             {
                 int from = rows[n].Index + rows[n].Length;
                 int to = n + 1 < rows.Count ? rows[n + 1].Index : html.Length;
                 string row = html.Substring(from, to - from);
-                int skin = row.IndexOf("club-skin-in-table", StringComparison.OrdinalIgnoreCase);
+                int skin = PrizeStart(row);
                 if (skin < 0) continue; // took part, won nothing
                 // The prize cell ends where the next cell starts (after the last row the page goes on).
                 int end = row.IndexOf("club-table__cell", skin, StringComparison.OrdinalIgnoreCase);
@@ -111,10 +113,40 @@ namespace SkinClubGiveawayDesktop
             return winners;
         }
 
-        // "★ Talon Knife", "Fade", "Minimal Wear" -> "★ Talon Knife | Fade (Minimal Wear)".
+        // Where a prize starts: the skin's picture, or the coin icon of a "500 free coins" prize.
+        private static int PrizeStart(string html)
+        {
+            int skin = html.IndexOf("club-skin-in-table", StringComparison.OrdinalIgnoreCase);
+            int coin = html.IndexOf("#image-club-coin\"", StringComparison.OrdinalIgnoreCase);
+            return skin < 0 ? coin : coin < 0 ? skin : Math.Min(skin, coin);
+        }
+
+        // The Steam IDs of everyone on the page, winner or not, whose name is the one you typed.
+        internal static List<string> SteamIdsNamed(string html, string key)
+        {
+            List<string> ids = new List<string>();
+            if (string.IsNullOrEmpty(html) || !key.StartsWith("name:", StringComparison.Ordinal)) return ids;
+            MatchCollection rows = DivRowRegex.Matches(html);
+            for (int n = 0; n < rows.Count; n++)
+            {
+                int from = rows[n].Index + rows[n].Length;
+                string row = html.Substring(from, (n + 1 < rows.Count ? rows[n + 1].Index : html.Length) - from);
+                GiveawayWinner w = new GiveawayWinner();
+                Match profile = WinnerProfileRegex.Match(row);
+                SetProfile(w, profile);
+                if (w.SteamId == null || !SteamId64Regex.IsMatch(w.SteamId)) continue;
+                Match nick = CellTextRegex.Match(row, profile.Index);
+                w.Nickname = nick.Success ? CleanText(nick.Groups[1].Value) : "";
+                if (IsWinFor(w, key)) ids.Add(w.SteamId);
+            }
+            return ids;
+        }
+
+        // "★ Talon Knife", "Fade", "Minimal Wear" -> "★ Talon Knife | Fade (Minimal Wear)"; "500", "free coins" -> "500 free coins".
         internal static string FormatPrize(List<string> titles)
         {
             string prize = titles[0];
+            if (titles.Count == 2 && Regex.IsMatch(prize, @"^\d[\d.,\s]*$")) return prize + " " + titles[1];
             if (titles.Count > 1) prize += " | " + titles[1];
             if (titles.Count > 2) prize += " (" + string.Join(", ", titles.Skip(2).ToArray()) + ")";
             return prize;
@@ -217,16 +249,23 @@ namespace SkinClubGiveawayDesktop
             phase = "Checking winners lists for your prizes";
             ActivityLog.Write("WINS", "Checking " + due.Count + " ended giveaway" + (due.Count == 1 ? "" : "s") + " for your prizes");
             SemaphoreSlim gate = new SemaphoreSlim(AppSettings.Current.ProbeConcurrency, AppSettings.Current.ProbeConcurrency);
+            ConcurrentBag<string> named = new ConcurrentBag<string>();
             Func<List<GiveawayItem>, Task<List<GiveawayWinner>[]>> readAll = delegate(List<GiveawayItem> items)
             {
                 Interlocked.Add(ref checksTotal, items.Count);
-                return Task.WhenAll(items.Select(delegate(GiveawayItem i) { return ReadWinnersAsync(i.Url, gate); }));
+                return Task.WhenAll(items.Select(delegate(GiveawayItem i) { return ReadWinnersAsync(i.Url, gate, key, named); }));
             };
+            // A different Steam profile: its own wins are shown from here on, the other profile's are kept aside.
+            foreach (GiveawayItem i in due) SwitchProfile(i, identity);
             List<List<GiveawayWinner>> lists = (await readAll(due)).ToList();
 
             if (learned == null && key.StartsWith("name:", StringComparison.Ordinal))
             {
                 learned = LearnSteamId(key, lists);
+                // No win under this name: taking part is enough to know the account, but only when every ended
+                // giveaway was read and exactly one account has the name.
+                if (learned == null && due.Count == data.Items.Count(delegate(GiveawayItem i) { return i != null && string.Equals(i.Status, "ended", StringComparison.OrdinalIgnoreCase); }))
+                    learned = OnlyId(named);
                 if (learned != null)
                 {
                     identity = IdentityWithLearnedId(key, learned);
@@ -247,6 +286,7 @@ namespace SkinClubGiveawayDesktop
             {
                 GiveawayItem item = due[n];
                 List<GiveawayWinner> winners = lists[n];
+                SwitchProfile(item, identity);
                 if (winners == null) continue;          // page not read: try again next time
                 item.WinIdentity = identity;
                 if (winners.Count == 0) continue;       // no winners list on the page yet
@@ -281,7 +321,67 @@ namespace SkinClubGiveawayDesktop
 
         internal static string IdentityWithLearnedId(string key, string learnedId)
         {
-            return learnedId == null ? key : key + "#id:" + learnedId;
+            return (learnedId == null ? key : key + "#id:" + learnedId) + WinRules;
+        }
+
+        // Added to the identity saved with a checked page. Changing it re-reads every winners list once:
+        // "#2" since coin prizes count as wins.
+        private const string WinRules = "#2";
+
+        // Whose results a page's WinIdentity stands for: "id:<SteamID64>" when known, otherwise what was typed.
+        internal static string ProfileOf(string winIdentity)
+        {
+            string s = winIdentity ?? "";
+            if (s.EndsWith(WinRules, StringComparison.Ordinal)) s = s.Substring(0, s.Length - WinRules.Length);
+            Match id = Regex.Match(s, @"(?:^|#)(id:7656\d{13})$");
+            return id.Success ? id.Groups[1].Value : s;
+        }
+
+        // ProfileWins holds one "<profile>\t<prize>" line per Steam profile, so wins found for one profile are
+        // still there after another one was set in Settings.
+        internal static string ProfileWin(string profileWins, string profile)
+        {
+            foreach (string line in (profileWins ?? "").Split('\n'))
+                if (line.StartsWith(profile + "\t", StringComparison.Ordinal)) return line.Substring(profile.Length + 1);
+            return "";
+        }
+
+        internal static string WithProfileWin(string profileWins, string profile, string prize)
+        {
+            if (string.IsNullOrEmpty(profile) || string.IsNullOrEmpty(prize)) return profileWins;
+            string kept = KeepPrizeDetail(ProfileWin(profileWins, profile), prize);
+            List<string> lines = (profileWins ?? "").Split('\n').Where(delegate(string l) { return l.Length > 0 && !l.StartsWith(profile + "\t", StringComparison.Ordinal); }).ToList();
+            lines.Add(profile + "\t" + kept);
+            return string.Join("\n", lines.ToArray());
+        }
+
+        internal static string JoinProfileWins(string a, string b)
+        {
+            foreach (string line in (b ?? "").Split('\n'))
+            {
+                int tab = line.IndexOf('\t');
+                if (tab <= 0) continue;
+                string profile = line.Substring(0, tab), mine = ProfileWin(a, profile), theirs = line.Substring(tab + 1);
+                if (mine.Length == 0 || KeepPrizeDetail(theirs, mine) == theirs) a = WithProfileWin(a, profile, theirs);
+            }
+            return a;
+        }
+
+        internal static void SwitchProfile(GiveawayItem item, string identity)
+        {
+            string from = ProfileOf(item.WinIdentity), to = ProfileOf(identity);
+            // The same person: nothing saved yet, or a name whose Steam ID is known now.
+            if (from.Length == 0 || from == to || identity.StartsWith(from + "#id:", StringComparison.Ordinal)) return;
+            item.ProfileWins = WithProfileWin(item.ProfileWins, from, item.WonPrize);
+            item.WonPrize = ProfileWin(item.ProfileWins, to);
+            item.ResultsCheckedAt = null;
+            item.WinIdentity = to; // not the full identity, so the page is still due until it was read
+        }
+
+        internal static string OnlyId(IEnumerable<string> ids)
+        {
+            List<string> all = ids.Distinct(StringComparer.Ordinal).Take(2).ToList();
+            return all.Count == 1 ? all[0] : null;
         }
 
         // The Steam ID learned earlier for this name, kept with the pages checked for it.
@@ -292,7 +392,7 @@ namespace SkinClubGiveawayDesktop
             foreach (GiveawayItem i in items)
                 if (i != null && i.WinIdentity != null && i.WinIdentity.StartsWith(prefix, StringComparison.Ordinal))
                 {
-                    string id = i.WinIdentity.Substring(prefix.Length);
+                    string id = i.WinIdentity.Substring(prefix.Length).Split('#')[0];
                     if (SteamId64Regex.IsMatch(id)) return id;
                 }
             return null;
@@ -311,7 +411,7 @@ namespace SkinClubGiveawayDesktop
             return ids.Count == 1 ? ids.First() : null;
         }
 
-        private static async Task<List<GiveawayWinner>> ReadWinnersAsync(string url, SemaphoreSlim gate)
+        private static async Task<List<GiveawayWinner>> ReadWinnersAsync(string url, SemaphoreSlim gate, string key, ConcurrentBag<string> named)
         {
             await gate.WaitAsync();
             try
@@ -320,6 +420,7 @@ namespace SkinClubGiveawayDesktop
                 if (f.Status < 200 || f.Status > 299 || f.Body == null) return null;
                 // The site's empty template has no winners list yet; it must not count as "checked, not won".
                 if (IsEmptyPage(f.Body)) return null;
+                foreach (string id in SteamIdsNamed(f.Body, key)) named.Add(id);
                 return ParseWinners(f.Body);
             }
             catch (Exception ex)

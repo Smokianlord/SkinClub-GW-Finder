@@ -11,8 +11,8 @@ android {
         applicationId = "com.smokianlord.skinclubgwfinder"
     minSdk = 26
     targetSdk = 36
-    versionCode = 9
-    versionName = "2.5.4"
+    versionCode = 10
+    versionName = "2.5.5"
   }
 
   buildTypes {

@@ -160,6 +160,42 @@ class WinsAndSyncTests {
     }
 
     @Test
+    fun coinPrizes_participantNames_andProfileSwitch() {
+        val coinPage = "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Finding Dori (music)</div></a></div><div class=\"club-table__cell\"><svg><use xlink:href=\"main.stack.svg#image-club-coin\"></use></svg><div class=\"club-text-14-medium\">500</div><div class=\"club-text-14-600\">free coins</div></div><div class=\"club-table__cell\"></div></div><div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000077\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div><div class=\"club-table__cell\"></div><div class=\"club-table__cell\"></div></div>"
+        val tookPart = "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Finding Dori</div></a></div><div class=\"club-table__cell\"></div><div class=\"club-table__cell\"></div></div><div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000077\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div><div class=\"club-table__cell\"><div class=\"club-text-14-medium\">5</div></div><div class=\"club-table__cell\"></div></div>"
+        val me = "76561190000000042"; val other = "76561190000000077"; val key = WinCheck.identityKey("Finding Dori")
+        val coin = WinCheck.parseWinners(coinPage).single()
+        assertEquals("500 free coins", coin.prize)
+        assertTrue(WinCheck.parseWinners(tookPart).isEmpty())
+        assertEquals(listOf(me), WinCheck.steamIdsNamed(tookPart, key))
+        assertTrue(WinCheck.steamIdsNamed(coinPage, key).isEmpty())
+        assertTrue(WinCheck.isMine(coin, key, me))
+        assertFalse(WinCheck.isMine(coin, key, null))
+        assertEquals(me, WinCheck.storedLearnedId(key, listOf(GiveawayItem(url = "https://b.club/010926/", winIdentity = "$key#id:$me"))))
+
+        val mine = WinCheck.identityWithLearnedId(key, me)
+        val start = GiveawayItem(url = "https://a.club/010926/", status = "ended", wonPrize = "AK-47 | Redline (Minimal Wear)",
+            resultsCheckedAt = "2026-12-01T00:00:00Z", winIdentity = "id:$other")
+        val switched = WinCheck.switchProfile(start, mine)
+        assertEquals("", switched.wonPrize)
+        assertFalse(switched.winIdentity == mine)
+        assertEquals(switched, WinCheck.switchProfile(switched, mine))
+        val back = WinCheck.switchProfile(switched.copy(wonPrize = "500 free coins", winIdentity = mine), "id:$other#2")
+        assertEquals("AK-47 | Redline (Minimal Wear)", back.wonPrize)
+        assertEquals("500 free coins", WinCheck.switchProfile(back, "id:$me#2").wonPrize)
+        val named = GiveawayItem(url = "https://a.club/010926/", wonPrize = "AK-47 | Redline", winIdentity = key)
+        assertEquals(named, WinCheck.switchProfile(named, mine))
+        assertEquals(back.profileWins, JsonCodec.decodeAppData(JsonCodec.encodeAppData(AppData(items = listOf(back)))).items.single().profileWins)
+
+        val pc = start.copy(wonPrize = "500 free coins", resultsCheckedAt = "2026-12-20T00:00:00Z", winIdentity = "id:$me")
+        for ((a, b) in listOf(pc to start, start to pc)) {
+            val m = SyncMerger.merge(AppData(items = listOf(a)), AppData(items = listOf(b))).mergedData.items.single()
+            assertEquals("500 free coins", m.wonPrize)
+            assertEquals("AK-47 | Redline (Minimal Wear)", WinCheck.profileWin(m.profileWins, "id:$other"))
+        }
+    }
+
+    @Test
     fun steamName_learnsTheSteamId_soOlderNamesStillCount() {
         val me = "76561190000000042"; val other = "76561190000000077"
         fun win(id: String, nick: String) = WinCheck.Winner(id, null, nick, "AK-47 | Redline")

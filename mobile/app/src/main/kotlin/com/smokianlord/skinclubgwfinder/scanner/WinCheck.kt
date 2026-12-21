@@ -1,5 +1,7 @@
 package com.smokianlord.skinclubgwfinder.scanner
 
+import com.smokianlord.skinclubgwfinder.model.GiveawayItem
+
 /**
  * Finds your prizes in the winners lists of ended giveaways (same rules as the desktop app).
  *
@@ -7,7 +9,8 @@ package com.smokianlord.skinclubgwfinder.scanner
  * their tickets; once it has been drawn each row is a winner, with a link to their Steam profile
  * and the prize they won. Rows that carry a prize are wins; nothing else is.
  * Since December 2026 the table is made of <div class="club-table__row"> rows and a prize has the
- * skin's picture (club-skin-in-table); ended pages also list everyone else, without a prize.
+ * skin's picture (club-skin-in-table) or, for free coins, the coin icon; ended pages also list
+ * everyone else, without a prize.
  */
 object WinCheck {
     data class Winner(
@@ -24,6 +27,7 @@ object WinCheck {
     private val divRowRegex = Regex("""<div\b[^>]*\bclub-table__row\b[^>]*>""", RegexOption.IGNORE_CASE)
     private val cellTextRegex = Regex("""<div\b[^>]*\bclub-text-14[^>]*>(.*?)</div>""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
     private val tagRegex = Regex("""<[^>]+>""")
+    private val coinsRegex = Regex("""\d[\d.,\s]*""")
     private val spacesRegex = Regex("""\s+""")
     private val steamId64Regex = Regex("""^7656\d{13}$""")
     val steamXmlId64Regex = Regex("""<steamID64>\s*(7656\d{13})\s*</steamID64>""", RegexOption.IGNORE_CASE)
@@ -55,12 +59,12 @@ object WinCheck {
     }
 
     private fun parseDivWinners(html: String): List<Winner> {
-        if (!html.contains("club-skin-in-table", ignoreCase = true)) return emptyList()
+        if (prizeStart(html) < 0) return emptyList()
         val winners = ArrayList<Winner>()
         val rows = divRowRegex.findAll(html).toList()
         for ((n, start) in rows.withIndex()) {
             val row = html.substring(start.range.last + 1, rows.getOrNull(n + 1)?.range?.first ?: html.length)
-            val skin = row.indexOf("club-skin-in-table", ignoreCase = true)
+            val skin = prizeStart(row)
             if (skin < 0) continue // took part, won nothing
             // The prize cell ends where the next cell starts (after the last row the page goes on).
             val next = row.indexOf("club-table__cell", skin, ignoreCase = true)
@@ -75,9 +79,28 @@ object WinCheck {
         return winners
     }
 
-    /** "★ Talon Knife", "Fade", "Minimal Wear" -> "★ Talon Knife | Fade (Minimal Wear)". */
+    // Where a prize starts: the skin's picture, or the coin icon of a "500 free coins" prize.
+    private fun prizeStart(html: String): Int =
+        listOf(html.indexOf("club-skin-in-table", ignoreCase = true), html.indexOf("#image-club-coin\"", ignoreCase = true))
+            .filter { it >= 0 }.minOrNull() ?: -1
+
+    /** The Steam IDs of everyone on the page, winner or not, whose name is the one you typed. */
+    fun steamIdsNamed(html: String, key: String): List<String> {
+        if (!key.startsWith("name:")) return emptyList()
+        val rows = divRowRegex.findAll(html).toList()
+        return rows.mapIndexedNotNull { n, start ->
+            val row = html.substring(start.range.last + 1, rows.getOrNull(n + 1)?.range?.first ?: html.length)
+            val profile = profileRegex.find(row) ?: return@mapIndexedNotNull null
+            val nick = cellTextRegex.find(row, profile.range.first)?.let { cleanText(it.groupValues[1]) }.orEmpty()
+            val w = winner(profile, nick, listOf(""))
+            w.steamId?.takeIf { steamId64Regex.matches(it) && isWinFor(w, key) }
+        }
+    }
+
+    /** "★ Talon Knife", "Fade", "Minimal Wear" -> "★ Talon Knife | Fade (Minimal Wear)"; "500", "free coins" -> "500 free coins". */
     fun formatPrize(titles: List<String>): String {
         var prize = titles[0]
+        if (titles.size == 2 && coinsRegex.matches(prize)) return prize + " " + titles[1]
         if (titles.size > 1) prize += " | " + titles[1]
         if (titles.size > 2) prize += " (" + titles.drop(2).joinToString(", ") + ")"
         return prize
@@ -118,14 +141,62 @@ object WinCheck {
         isWinFor(w, key) || (learnedId != null && w.steamId == learnedId)
 
     fun identityWithLearnedId(key: String, learnedId: String?): String =
-        if (learnedId == null) key else "$key#id:$learnedId"
+        (if (learnedId == null) key else "$key#id:$learnedId") + WIN_RULES
+
+    // Added to the identity saved with a checked page. Changing it re-reads every winners list once:
+    // "#2" since coin prizes count as wins. Same as the desktop app.
+    private const val WIN_RULES = "#2"
+    private val profileIdRegex = Regex("""(?:^|#)(id:7656\d{13})$""")
+
+    /** Whose results a page's winIdentity stands for: "id:<SteamID64>" when known, otherwise what was typed. */
+    fun profileOf(winIdentity: String?): String {
+        val s = winIdentity.orEmpty().removeSuffix(WIN_RULES)
+        return profileIdRegex.find(s)?.groupValues?.get(1) ?: s
+    }
+
+    /**
+     * profileWins holds one "<profile>\t<prize>" line per Steam profile, so wins found for one profile are
+     * still there after another one was set in Settings.
+     */
+    fun profileWin(profileWins: String?, profile: String): String =
+        profileWins.orEmpty().split('\n').firstOrNull { it.startsWith("$profile\t") }?.substring(profile.length + 1).orEmpty()
+
+    fun withProfileWin(profileWins: String?, profile: String, prize: String?): String? {
+        if (profile.isEmpty() || prize.isNullOrEmpty()) return profileWins
+        val kept = keepPrizeDetail(profileWin(profileWins, profile), prize)
+        return (profileWins.orEmpty().split('\n').filter { it.isNotEmpty() && !it.startsWith("$profile\t") } + "$profile\t$kept").joinToString("\n")
+    }
+
+    fun joinProfileWins(a: String?, b: String?): String? {
+        var out = a
+        for (line in b.orEmpty().split('\n')) {
+            val tab = line.indexOf('\t')
+            if (tab <= 0) continue
+            val profile = line.substring(0, tab)
+            val mine = profileWin(out, profile)
+            val theirs = line.substring(tab + 1)
+            if (mine.isEmpty() || keepPrizeDetail(theirs, mine) == theirs) out = withProfileWin(out, profile, theirs)
+        }
+        return out
+    }
+
+    /** Shows the wins of the profile in Settings and keeps the other profile's aside. */
+    fun switchProfile(item: GiveawayItem, identity: String): GiveawayItem {
+        val from = profileOf(item.winIdentity)
+        val to = profileOf(identity)
+        // The same person: nothing saved yet, or a name whose Steam ID is known now.
+        if (from.isEmpty() || from == to || identity.startsWith("$from#id:")) return item
+        val wins = withProfileWin(item.profileWins, from, item.wonPrize)
+        // winIdentity is not the full identity, so the page is still due until it was read.
+        return item.copy(profileWins = wins, wonPrize = profileWin(wins, to), resultsCheckedAt = null, winIdentity = to)
+    }
 
     /** The Steam ID learned earlier for this name, kept with the pages checked for it. */
-    fun storedLearnedId(key: String, items: List<com.smokianlord.skinclubgwfinder.model.GiveawayItem>): String? {
+    fun storedLearnedId(key: String, items: List<GiveawayItem>): String? {
         if (!key.startsWith("name:")) return null
         val prefix = "$key#id:"
         return items.asSequence().mapNotNull { it.winIdentity }.filter { it.startsWith(prefix) }
-            .map { it.removePrefix(prefix) }.firstOrNull { steamId64Regex.matches(it) }
+            .map { it.removePrefix(prefix).substringBefore('#') }.firstOrNull { steamId64Regex.matches(it) }
     }
 
     /** The Steam ID of the winners with the name you typed, only when exactly one account has it. */

@@ -1,5 +1,12 @@
 # Changelog
 
+## [2.5.5] - 2026-12-21
+
+### Won tab (Desktop and Android)
+- Fixed: since the sites' redesign only skins counted as prizes, so "free coins" prizes were missed. They are listed as "500 free coins". Every winners list is read again once.
+- Fixed: a Steam name in Settings was matched to its account only if that name had won something. Taking part is now enough, when exactly one account has the name.
+- Each Steam profile keeps its own wins. Changing the profile in Settings no longer clears the wins found for the previous one, and a sync between devices set to different profiles keeps both.
+
 ## [2.5.4] - 2026-12-21
 
 ### New creators (Desktop and Android)

@@ -2,10 +2,10 @@
 
 # SkinClub GW Finder
 
-**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.4`)**
+**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.5`)**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(.NET%204.8)-5426FF?style=for-the-badge&logo=windows)](SkinClubGWFinder.exe)
-[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.4)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.5)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
 [![Release](https://img.shields.io/github/v/release/Smokianlord/SkinClub-GW-Finder?style=for-the-badge&color=00E5FF)](https://github.com/Smokianlord/SkinClub-GW-Finder/releases)
 
 Track active SkinClub creator giveaways and community quizzes across any language, see ticket odds, deposits, prize pools, and deadlines at a glance, and sync seamlessly between Windows PC and Android over Wi-Fi QR pairing.

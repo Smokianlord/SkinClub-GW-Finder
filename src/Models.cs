@@ -53,6 +53,8 @@ namespace SkinClubGiveawayDesktop
         public string ResultsCheckedAt { get; set; }
         // The Steam identity (see WinIdentity) the page was last checked for, so a changed one re-checks.
         public string WinIdentity { get; set; }
+        // Wins found for other Steam profiles set earlier (see Scanner.ProfileWin); shown again for that profile.
+        public string ProfileWins { get; set; }
         // Set when a check failed to read the page at all; never saved.
         [System.Web.Script.Serialization.ScriptIgnore]
         public bool Unreachable { get; set; }

@@ -138,6 +138,11 @@ object SyncMerger {
             finalHistorySince = secondary.historySince ?: finalHistorySince
         }
         val win = pickWin(primary, secondary)
+        val otherWin = if (win === primary) secondary else primary
+        // The devices may be set to different Steam profiles: the prize that is not shown is kept aside.
+        val otherProfile = WinCheck.profileOf(otherWin.winIdentity)
+        val twoProfiles = otherProfile.isNotEmpty() && win.winIdentity != null && otherProfile != WinCheck.profileOf(win.winIdentity)
+        val profileWins = WinCheck.joinProfileWins(primary.profileWins, secondary.profileWins)
 
         return primary.copy(
             creator = primary.creator.ifBlank { secondary.creator },
@@ -154,9 +159,10 @@ object SyncMerger {
             joinedAt = joinedAt,
             joinedUpdatedAt = joinedUpdatedAt,
             // The other device may have saved the same prize with its skin condition.
-            wonPrize = win.wonPrize?.let { w -> WinCheck.keepPrizeDetail(if (win === primary) secondary.wonPrize else primary.wonPrize, w) },
+            wonPrize = win.wonPrize?.let { w -> if (twoProfiles) w else WinCheck.keepPrizeDetail(otherWin.wonPrize, w) },
             resultsCheckedAt = win.resultsCheckedAt,
-            winIdentity = win.winIdentity
+            winIdentity = win.winIdentity,
+            profileWins = if (twoProfiles) WinCheck.withProfileWin(profileWins, otherProfile, otherWin.wonPrize) else profileWins
         )
     }
 

@@ -70,6 +70,8 @@ data class GiveawayItem(
     val resultsCheckedAt: String? = null,
     // The Steam identity key the page was last checked for (see WinCheck.identityKey).
     val winIdentity: String? = null,
+    // Wins found for other Steam profiles set earlier (see WinCheck.profileWin); shown again for that profile.
+    val profileWins: String? = null,
     val unreachable: Boolean = false
 )
 

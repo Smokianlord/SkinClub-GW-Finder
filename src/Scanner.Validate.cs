@@ -199,6 +199,9 @@ namespace SkinClubGiveawayDesktop
                     byKey[GiveawayKey(s.Url)] = s;
                     continue;
                 }
+                current.ProfileWins = JoinProfileWins(current.ProfileWins, s.ProfileWins);
+                // Results for another Steam profile than the scan's are kept aside, not shown.
+                if (s.WinIdentity != null && ProfileOf(s.WinIdentity) != ProfileOf(current.WinIdentity)) SwitchProfile(current, s.WinIdentity);
                 if (s.ResultsCheckedAt != null || current.ResultsCheckedAt == null)
                 {
                     current.WonPrize = s.WonPrize;

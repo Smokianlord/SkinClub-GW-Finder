@@ -824,6 +824,42 @@ static class RegressionTests
                 "Sync: a newer re-check without the skin condition does not shorten the other device's prize");
         }
 
+        // ---- Wins: free coins count, a name is known from taking part, and each Steam profile keeps its wins ----
+        {
+            string coinPage = "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Finding Dori (music)</div></a></div><div class=\"club-table__cell\"><svg><use xlink:href=\"main.stack.svg#image-club-coin\"></use></svg><div class=\"club-text-14-medium\">500</div><div class=\"club-text-14-600\">free coins</div></div><div class=\"club-table__cell\"></div></div><div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000077\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div><div class=\"club-table__cell\"></div><div class=\"club-table__cell\"></div></div>", tookPart = "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Finding Dori</div></a></div><div class=\"club-table__cell\"></div><div class=\"club-table__cell\"></div></div><div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000077\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div><div class=\"club-table__cell\"><div class=\"club-text-14-medium\">5</div></div><div class=\"club-table__cell\"></div></div>";
+            string me = "76561190000000042", other = "76561190000000077", key = Scanner.IdentityKey("Finding Dori");
+            List<GiveawayWinner> coins = Scanner.ParseWinners(coinPage);
+            Check(coins.Count == 1 && coins[0].SteamId == me && coins[0].Prize == "500 free coins", "Wins: a free coins prize counts as a win");
+            Check(Scanner.ParseWinners(tookPart).Count == 0, "Wins: people who only took part, or show tickets, are not winners");
+            Check(Scanner.OnlyId(Scanner.SteamIdsNamed(tookPart, key).Concat(Scanner.SteamIdsNamed(coinPage, key))) == me &&
+                  Scanner.IsMine(coins[0], key, me) && !Scanner.IsMine(coins[0], key, null) && Scanner.OnlyId(new[] { me, other, me }) == null,
+                "Wins: a name seen only as a participant still finds the account, never guessing between two");
+            Check(Scanner.StoredLearnedId(key, new[] { new GiveawayItem { WinIdentity = key + "#id:" + me } }) == me && Scanner.IdentityWithLearnedId("id:" + me, null) != "id:" + me,
+                "Wins: IDs saved by earlier versions are kept, and pages checked by them are read again once");
+
+            GiveawayItem item = new GiveawayItem { Url = "https://a.club/010926/", WonPrize = "AK-47 | Redline (Minimal Wear)", ResultsCheckedAt = "2026-12-01T00:00:00Z", WinIdentity = "id:" + other };
+            string mine = Scanner.IdentityWithLearnedId(key, me);
+            Scanner.SwitchProfile(item, mine);
+            bool hidden = item.WonPrize == "" && item.WinIdentity != mine && item.ResultsCheckedAt == null;
+            Scanner.SwitchProfile(item, mine);
+            item.WonPrize = "500 free coins"; item.WinIdentity = mine;
+            Scanner.SwitchProfile(item, "id:" + other + "#2");
+            bool back = item.WonPrize == "AK-47 | Redline (Minimal Wear)";
+            Scanner.SwitchProfile(item, "id:" + me + "#2");
+            Check(hidden && back && item.WonPrize == "500 free coins", "Wins: changing the Steam profile and back keeps both profiles' wins, with the skin condition");
+            GiveawayItem named = new GiveawayItem { WonPrize = "AK-47 | Redline", WinIdentity = key };
+            Scanner.SwitchProfile(named, mine);
+            Check(named.WonPrize == "AK-47 | Redline" && named.ProfileWins == null, "Wins: learning the Steam ID of a name is not a profile change");
+
+            Func<string, string, string, Dictionary<string, object>> side = delegate(string id, string prize, string when) { return new Dictionary<string, object> { { "WonPrize", prize }, { "ResultsCheckedAt", when }, { "WinIdentity", "id:" + id }, { "ProfileWins", null } }; };
+            Dictionary<string, object> pc = side(me, "500 free coins", "2026-12-20T00:00:00Z"), phone = side(other, "AK-47 | Redline", "2026-12-01T00:00:00Z");
+            Dictionary<string, object> s1 = new Dictionary<string, object>(pc), s2 = new Dictionary<string, object>(phone);
+            WirelessSyncService.ApplyWinResult(s1, phone); WirelessSyncService.ApplyWinResult(s2, pc);
+            Check((string)s1["WonPrize"] == "500 free coins" && (string)s2["WonPrize"] == "500 free coins" &&
+                  Scanner.ProfileWin((string)s1["ProfileWins"], "id:" + other) == "AK-47 | Redline" && Scanner.ProfileWin((string)s2["ProfileWins"], "id:" + other) == "AK-47 | Redline",
+                "Sync: devices set to different Steam profiles keep both profiles' wins");
+        }
+
         // ---- Sync merge: the same protections as a scan ----
         Dictionary<string, object> pcEnded = new Dictionary<string, object> { { "Status", "ended" }, { "Deadline", "Ended" }, { "HistorySince", "2026-11-01T00:00:00Z" } };
         Dictionary<string, object> phoneActive = new Dictionary<string, object> { { "Status", "active" }, { "Deadline", "-" }, { "HistorySince", null } };

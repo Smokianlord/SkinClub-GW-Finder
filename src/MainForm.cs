@@ -2193,7 +2193,7 @@ namespace SkinClubGiveawayDesktop
                         Creator = i.Creator, Url = i.Url, Status = i.Status, Ticket = i.Ticket, Participants = i.Participants, ReadAt = i.ReadAt, PromoCode = i.PromoCode,
                         MinimumDeposit = i.MinimumDeposit, PrizePool = i.PrizePool, Deadline = i.Deadline, LastChecked = i.LastChecked, Source = i.Source,
                         Error = i.Error, Joined = i.Joined, JoinedAt = i.JoinedAt, HistorySince = i.HistorySince, RenderedAt = i.RenderedAt,
-                        WonPrize = i.WonPrize, ResultsCheckedAt = i.ResultsCheckedAt, WinIdentity = i.WinIdentity
+                        WonPrize = i.WonPrize, ResultsCheckedAt = i.ResultsCheckedAt, WinIdentity = i.WinIdentity, ProfileWins = i.ProfileWins
                     });
                 }
             }

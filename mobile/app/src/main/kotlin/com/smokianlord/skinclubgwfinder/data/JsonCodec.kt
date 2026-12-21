@@ -250,7 +250,8 @@ object JsonCodec {
         endsAt = map.str("EndsAt"),
         wonPrize = map.str("WonPrize"),
         resultsCheckedAt = map.str("ResultsCheckedAt"),
-        winIdentity = map.str("WinIdentity")
+        winIdentity = map.str("WinIdentity"),
+        profileWins = map.str("ProfileWins")
     )
 
     fun encodeGiveawayItem(item: GiveawayItem, includeSyncExtras: Boolean = true): Map<String, Any?> {
@@ -281,6 +282,7 @@ object JsonCodec {
         m["WonPrize"] = item.wonPrize
         m["ResultsCheckedAt"] = item.resultsCheckedAt
         m["WinIdentity"] = item.winIdentity
+        m["ProfileWins"] = item.profileWins
         return m
     }
 

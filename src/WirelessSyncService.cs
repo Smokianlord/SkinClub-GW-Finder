@@ -908,7 +908,7 @@ namespace SkinClubGiveawayDesktop
             string[] fields = {
                 "Creator","Url","Status","Ticket","PromoCode","MinimumDeposit","PrizePool",
                 "Deadline","LastChecked","Source","Error","Joined","JoinedAt","HistorySince","RenderedAt","EndsAt",
-                "WonPrize","ResultsCheckedAt","WinIdentity","Participants","ReadAt"
+                "WonPrize","ResultsCheckedAt","WinIdentity","ProfileWins","Participants","ReadAt"
             };
             foreach (string f in fields) item[f] = (raw != null && raw.ContainsKey(f)) ? raw[f] : null;
             if (item["Joined"] == null) item["Joined"] = false;
@@ -1021,6 +1021,20 @@ namespace SkinClubGiveawayDesktop
             bool otherHasWin = !string.IsNullOrWhiteSpace(AsStr(other, "WonPrize"));
             bool takeOther = theirs.HasValue && (!mine.HasValue || theirs.Value > mine.Value ||
                 (theirs.Value == mine.Value && otherHasWin && string.IsNullOrWhiteSpace(AsStr(outItem, "WonPrize"))));
+            // The devices may be set to different Steam profiles: the prize that is not shown is kept aside.
+            string myProfile = Scanner.ProfileOf(AsStr(outItem, "WinIdentity")), otherProfile = Scanner.ProfileOf(AsStr(other, "WinIdentity"));
+            string wins = Scanner.JoinProfileWins(AsStr(outItem, "ProfileWins"), AsStr(other, "ProfileWins"));
+            if (myProfile.Length > 0 && otherProfile.Length > 0 && myProfile != otherProfile)
+            {
+                bool useOther = takeOther || (!mine.HasValue && otherHasWin);
+                outItem["ProfileWins"] = Scanner.WithProfileWin(wins, useOther ? myProfile : otherProfile, AsStr(useOther ? outItem : other, "WonPrize"));
+                if (!useOther) return;
+                outItem["WonPrize"] = other["WonPrize"];
+                outItem["ResultsCheckedAt"] = other["ResultsCheckedAt"];
+                outItem["WinIdentity"] = other["WinIdentity"];
+                return;
+            }
+            outItem["ProfileWins"] = wins;
             if (!takeOther && (mine.HasValue || !otherHasWin))
             {
                 outItem["WonPrize"] = Scanner.KeepPrizeDetail(AsStr(other, "WonPrize"), AsStr(outItem, "WonPrize"));
