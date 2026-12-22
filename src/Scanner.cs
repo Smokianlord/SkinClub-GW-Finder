@@ -57,7 +57,13 @@ namespace SkinClubGiveawayDesktop
             {"AustinCS", "austincs.club"}, {"Freakazoid", "thefreakazoid.club"}, {"oAlexCS", "oalexcs.club"}, {"ValGang", "valgang.club"},
             {"AdilsWrld", "adilswrld.club"}, {"MattCS", "mattcs.club"}, {"LUCAS1", "thelucas.club"}, {"michel", "themichel.club"},
             {"NANO", "thenano.club"}, {"roman", "theromans.club"}, {"Trippy", "thetrippy.club"}, {"Zelicon", "zelicon.club"},
-            {"DAVOS", "thedavos.club"}, {"ESA", "theesa.club"}, {"Snake", "thesnake.club"}, {"vini", "thevini.club"}
+            {"DAVOS", "thedavos.club"}, {"ESA", "theesa.club"}, {"Snake", "thesnake.club"}, {"vini", "thevini.club"},
+            {"Barisg", "barisg.club"}, {"BigPuffer", "bigpuffer.club"}, {"c0ker", "c0ker.club"}, {"CoconutB", "coconutb.club"},
+            {"FranzJ", "franzj.club"}, {"Gattouze", "gattouze.club"}, {"h0nda", "h0nda.club"}, {"Horcus", "horcus.club"},
+            {"Chedid", "iamchedid.club"}, {"Imantado", "imantado.club"}, {"Its voo", "itsvoo.club"}, {"Jcorko", "jcorko.club"},
+            {"JonVlogs", "jonvlogs.club"}, {"Monkdl", "monkdl.club"}, {"naoww", "naoww.club"}, {"NESTAZZZ", "nestazzz.club"},
+            {"pigzadaxd", "pigzadaxd.club"}, {"POKER", "pokersc.club"}, {"RemValorant", "remvalorant.club"}, {"saragalovic", "saragalovic.club"},
+            {"Softwilly", "softwilly.club"}, {"SoloBean", "solobean.club"}, {"Unspeakable", "theunspeakable.club"}, {"Zerrgy", "zerrgy.club"}
         };
 
         private static readonly Dictionary<string, string> CreatorDomains = BuiltInCreators;

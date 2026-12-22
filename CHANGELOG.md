@@ -1,5 +1,10 @@
 # Changelog
 
+## [2.5.6] - 2026-12-22
+
+### New creators (Desktop and Android)
+- 24 creator sites added to the built-in list, now 107: Barisg, BigPuffer, c0ker, Chedid, CoconutB, FranzJ, Gattouze, h0nda, Horcus, Imantado, Its voo, Jcorko, JonVlogs, Monkdl, naoww, NESTAZZZ, pigzadaxd, POKER, RemValorant, saragalovic, Softwilly, SoloBean, Unspeakable, Zerrgy. The one-time old-giveaway search runs for each of them as well.
+
 ## [2.5.5] - 2026-12-21
 
 ### Won tab (Desktop and Android)

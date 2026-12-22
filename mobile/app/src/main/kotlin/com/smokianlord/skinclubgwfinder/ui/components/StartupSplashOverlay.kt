@@ -323,7 +323,7 @@ fun StartupSplashOverlay(
                             .padding(horizontal = 12.dp, vertical = 4.dp)
                     ) {
                         Text(
-                            text = "MOBILE EDITION  ·  v2.5.5",
+                            text = "MOBILE EDITION  ·  v2.5.6",
                             color = ScColors.PromoText,
                             fontSize = 10.sp,
                             fontFamily = FontFamily.Monospace,

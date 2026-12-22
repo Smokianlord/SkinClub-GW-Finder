@@ -100,7 +100,31 @@ object GiveawayInfo {
         "DAVOS" to "thedavos.club",
         "ESA" to "theesa.club",
         "Snake" to "thesnake.club",
-        "vini" to "thevini.club"
+        "vini" to "thevini.club",
+        "Barisg" to "barisg.club",
+        "BigPuffer" to "bigpuffer.club",
+        "c0ker" to "c0ker.club",
+        "CoconutB" to "coconutb.club",
+        "FranzJ" to "franzj.club",
+        "Gattouze" to "gattouze.club",
+        "h0nda" to "h0nda.club",
+        "Horcus" to "horcus.club",
+        "Chedid" to "iamchedid.club",
+        "Imantado" to "imantado.club",
+        "Its voo" to "itsvoo.club",
+        "Jcorko" to "jcorko.club",
+        "JonVlogs" to "jonvlogs.club",
+        "Monkdl" to "monkdl.club",
+        "naoww" to "naoww.club",
+        "NESTAZZZ" to "nestazzz.club",
+        "pigzadaxd" to "pigzadaxd.club",
+        "POKER" to "pokersc.club",
+        "RemValorant" to "remvalorant.club",
+        "saragalovic" to "saragalovic.club",
+        "Softwilly" to "softwilly.club",
+        "SoloBean" to "solobean.club",
+        "Unspeakable" to "theunspeakable.club",
+        "Zerrgy" to "zerrgy.club"
     )
 
     private val domainCreators: Map<String, String> = buildMap {
