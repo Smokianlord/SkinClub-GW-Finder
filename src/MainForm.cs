@@ -875,10 +875,12 @@ namespace SkinClubGiveawayDesktop
             grid.CellMouseClick += GridCellMouseClick;
             grid.CellPainting += GridCellPainting;
             grid.Resize += delegate { FitWonPrizeColumn(); };
+            grid.Paint += GridPaintFullQuizPrize;
             grid.ColumnHeaderMouseClick += GridColumnHeaderMouseClick;
             grid.CellMouseMove += GridCellMouseMove;
             grid.CellMouseLeave += delegate { SetHover(-1, -1, false); };
             grid.MouseLeave += delegate { SetHover(-1, -1, false); };
+            grid.Scroll += delegate { SetHover(-1, -1, false); if (showingQuizzes) grid.Invalidate(); };
             grid.Paint += delegate(object sender, PaintEventArgs e)
             {
                 if (grid.Rows.Count != 0) return;
@@ -2097,6 +2099,56 @@ namespace SkinClubGiveawayDesktop
                 grid.FirstDisplayedScrollingRowIndex = Math.Min(firstRow, grid.Rows.Count - 1);
             grid.ResumeLayout();
             grid.Invalidate();
+        }
+
+        // Quizzes tab: a prize too long for its column ends in "..."; while the mouse is on it, the full
+        // name is drawn over the cell, on as much of the row as it needs.
+        private string HoveredLongQuizPrize(out Rectangle cell)
+        {
+            cell = Rectangle.Empty;
+            if (!showingQuizzes || hoverRow < 0 || hoverRow >= grid.RowCount || hoverColumn < 0 || hoverColumn >= grid.ColumnCount ||
+                grid.Columns[hoverColumn].Name != "PrizePool") return null;
+            GiveawayItem item = grid.Rows[hoverRow].Tag as GiveawayItem;
+            string prize = item == null ? null : item.PrizePool;
+            if (string.IsNullOrWhiteSpace(prize) || prize == "-") return null;
+            cell = grid.GetCellDisplayRectangle(hoverColumn, hoverRow, false);
+            // 16 + 16 cell padding and 28 for the trophy.
+            return cell.Width > 0 && PrizeTextWidth(prize, cellFontSmall) > cell.Width - 16 * 2 - 28 ? prize : null;
+        }
+
+        private static int PrizeTextWidth(string text, Font font)
+        {
+            return TextRenderer.MeasureText(text, font, new Size(4000, 60), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix).Width;
+        }
+
+        private void GridPaintFullQuizPrize(object sender, PaintEventArgs e)
+        {
+            Rectangle cell;
+            string prize = HoveredLongQuizPrize(out cell);
+            if (prize == null) return;
+            int right = grid.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - 4;
+            int width = Math.Min(PrizeTextWidth(prize, cellFont) + 28 + 16 * 2, right - cell.X);
+            Rectangle box = new Rectangle(cell.X + 4, cell.Y + 3, width - 4, cell.Height - 8);
+            Graphics g = e.Graphics;
+            using (GraphicsPath path = Ui.ChamferPath(box, 7))
+            using (SolidBrush back = new SolidBrush(Surface3))
+            using (Pen edge = new Pen(Ui.Mix(Ui.LineStrong, Ui.Cyan, 0.6)))
+            {
+                g.FillPath(back, path);
+                g.DrawPath(edge, path);
+            }
+            Icons.DrawCentered(g, Icons.Trophy, cell.X + 16 + 11, cell.Y + (cell.Height - 1) / 2f, 22);
+            Rectangle text = new Rectangle(cell.X + 16 + 28, box.Y + 1, box.Right - cell.X - 16 - 28 - 6, box.Height - 2);
+            if (PrizeTextWidth(prize, cellFont) <= text.Width)
+            {
+                TextRenderer.DrawText(g, prize, cellFont, text, Color.White, Ui.Single);
+                return;
+            }
+            // Longer than the rest of the row: two lines.
+            TextFormatFlags wrap = TextFormatFlags.NoPadding | TextFormatFlags.WordBreak | TextFormatFlags.NoPrefix;
+            int height = Math.Min(text.Height, TextRenderer.MeasureText(g, prize, cellFontSmall, new Size(text.Width, 4000), wrap).Height);
+            TextRenderer.DrawText(g, prize, cellFontSmall, new Rectangle(text.X, text.Y + (text.Height - height) / 2, text.Width, height), Color.White,
+                wrap | TextFormatFlags.EndEllipsis);
         }
 
         // Won tab: the prize column is as wide as the longest skin name (full size, trophy and copy

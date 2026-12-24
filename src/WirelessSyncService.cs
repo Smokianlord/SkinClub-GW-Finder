@@ -1199,6 +1199,16 @@ namespace SkinClubGiveawayDesktop
             List<object> mergedQuizzes = new List<object>();
             if (useMobQuizzes) { foreach (Dictionary<string, object> q in mobQuizzes) mergedQuizzes.Add(NormalizeItem(q)); pcChanged = true; }
             else { foreach (Dictionary<string, object> q in pcQuizzes) mergedQuizzes.Add(NormalizeItem(q)); }
+            // The newer list wins, but a prize or end time only the other device knows is kept.
+            Dictionary<string, Dictionary<string, object>> otherQuizzes = new Dictionary<string, Dictionary<string, object>>(StringComparer.OrdinalIgnoreCase);
+            foreach (Dictionary<string, object> q in useMobQuizzes ? pcQuizzes : mobQuizzes) otherQuizzes[AsStr(q, "Url") ?? ""] = q;
+            foreach (Dictionary<string, object> q in mergedQuizzes)
+            {
+                Dictionary<string, object> other;
+                if (!otherQuizzes.TryGetValue(AsStr(q, "Url") ?? "", out other)) continue;
+                foreach (string field in new[] { "PrizePool", "EndsAt" })
+                    if (!HasValue(AsStr(q, field)) && HasValue(AsStr(other, field))) { q[field] = AsStr(other, field); pcChanged = true; }
+            }
 
             DateTime? pDeep = ParseUtc(AsStr(pcData, "LastDeepScan"));
             DateTime? mDeep = ParseUtc(AsStr(mobileData, "LastDeepScan"));

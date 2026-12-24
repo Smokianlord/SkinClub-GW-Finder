@@ -743,14 +743,18 @@ object ScannerEngine {
                         if (GiveawayInfo.hasValue(known.prizePool)) q = q.copy(prizePool = known.prizePool)
                         if (q.endsAt.isNullOrBlank()) q = q.copy(endsAt = known.endsAt)
                     }
-                    val needPrize = q.status == "active" && !GiveawayInfo.hasValue(q.prizePool)
+                    // A live quiz's prize can still change; a closed quiz is read only while its prize is missing.
+                    val needPrize = q.status == "active" || !GiveawayInfo.hasValue(q.prizePool)
                     val needEnd = q.endsAt.isNullOrBlank()
                     if (!needPrize && !needEnd) return@async q
                     gate.withPermit {
                         try {
                             val detail = fetchPage(q.url, MAX_DISCOVERY_BYTES, false, settings)
                             if (detail.body != null) {
-                                if (needPrize) q = q.copy(prizePool = ScannerQuizzes.quizFirstPrize(detail.body))
+                                if (needPrize) {
+                                    val prize = ScannerQuizzes.quizFirstPrize(detail.body)
+                                    if (GiveawayInfo.hasValue(prize)) q = q.copy(prizePool = prize) // unreadable: the saved one stays
+                                }
                                 if (needEnd) q = q.copy(endsAt = ScannerQuizzes.quizEndFromPage(detail.body))
                             }
                         } catch (_: Exception) {

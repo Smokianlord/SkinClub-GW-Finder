@@ -40,7 +40,10 @@ namespace SkinClubGiveawayDesktop
         private static readonly Regex QuizPeopleRegex = new Regex(@"club-giveaway-ticket-info__col[^>]*>\s*<div[^>]*>[^<]*</div>\s*<div[^>]*>\s*([0-9][0-9.,\s]*)<", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex QuizEndRegex = new Regex(@"data-countdown-ticket\s*=\s*[""']([^""']+)[""']", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex QuizClosedRegex = new Regex(@"club-giveaway-ticket-info--closed", RegexOptions.IgnoreCase | RegexOptions.Compiled);
-        private static readonly Regex QuizFirstPrizeRegex = new Regex(@"1st\s+place\s+(.{3,90}?)\s+(?:\d+(?:st|nd|rd|th)\b|for\s+everyone|take\s+a?\s*part|step\s+1)", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex QuizFirstPrizeRegex = new Regex(@"1st(?:\s*[-–]\s*\d+(?:st|nd|rd|th))?\s+places?\s+(.{3,90}?)\s+(?:\d+(?:st|nd|rd|th)\b|for\s+everyone|take\s+a?\s*part|step\s+1)", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
+        // The layout used since December 2026: "place 1 prize 1 $359 Nomad Knife Doppler Phase 1 place 1 prize 2 ...".
+        private static readonly Regex QuizPlaceOnePrizeRegex = new Regex(@"\bplace\s+1(?:\s*[-–]\s*\d+)?\s+prize\s+\d+\s+(.{3,120}?)\s+(?=place\s+\d+(?:\s*[-–]\s*\d+)?\s+prize\s+\d|for\s+everyone|take\s+a?\s*part|step\s+1)", RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
 
         // Quiz cards on one list page, in page order.
         internal static List<GiveawayItem> ParseQuizList(string html, DateTime nowUtc)
@@ -110,17 +113,31 @@ namespace SkinClubGiveawayDesktop
             return null;
         }
 
-        // "1st place Huntsman Knife Tiger Tooth Factory New 2nd place ..." on a quiz's own page.
+        // "1st place Huntsman Knife Tiger Tooth Factory New 2nd place ..." on a quiz's own page. A place can
+        // be shared ("1st - 2nd places ...") and, in the newer layout, have several prizes: all are joined.
         internal static string QuizFirstPrize(string html)
         {
             if (string.IsNullOrEmpty(html)) return "-";
-            Match m = QuizFirstPrizeRegex.Match(HtmlToText(html).Replace('\n', ' '));
-            if (!m.Success) return "-";
-            string prize = Regex.Replace(m.Groups[1].Value, @"\s+", " ").Trim().TrimStart('★', ' ');
-            return prize.Length == 0 ? "-" : prize;
+            string text = HtmlToText(html).Replace('\n', ' ');
+            List<string> prizes = new List<string>();
+            foreach (Match p in QuizPlaceOnePrizeRegex.Matches(text)) prizes.Add(CleanQuizPrize(p.Groups[1].Value));
+            if (prizes.Count == 0)
+            {
+                Match m = QuizFirstPrizeRegex.Match(text);
+                if (m.Success) prizes.Add(CleanQuizPrize(m.Groups[1].Value));
+            }
+            prizes.RemoveAll(string.IsNullOrEmpty);
+            return prizes.Count == 0 ? "-" : string.Join(" + ", prizes.ToArray());
         }
 
-        // Reads every list page and, for live quizzes, the 1st-place prize. On any failure the saved
+        // Merchandise is given as "100% promocode <item>": only the item is of interest.
+        private static string CleanQuizPrize(string raw)
+        {
+            string prize = Regex.Replace(raw, @"\s+", " ").Trim().TrimStart('★', ' ');
+            return Regex.Replace(prize, @"^100\s*%\s*promo\s?code\s+", "", RegexOptions.IgnoreCase);
+        }
+
+        // Reads every list page and the 1st-place prizes. On any failure the saved
         // list is kept as it is, so a network hiccup never empties the Quizzes tab.
         internal static async Task RefreshQuizzesAsync(AppData data)
         {
@@ -143,8 +160,8 @@ namespace SkinClubGiveawayDesktop
                 }
                 if (found.Count == 0) { ActivityLog.Write("WARN", "No quizzes found on the quizzes page; keeping the saved quizzes"); return; }
 
-                // Keep prizes and end times already known. A quiz's own page is read only when its end time
-                // is still unknown (closed quizzes, once) or a live quiz has no prize yet.
+                // Keep prizes and end times already known. A quiz's own page is read while it is live
+                // (its prize can still change) and, once closed, only while its prize or end time is missing.
                 Dictionary<string, GiveawayItem> old = new Dictionary<string, GiveawayItem>(StringComparer.OrdinalIgnoreCase);
                 if (data.Quizzes != null) foreach (GiveawayItem q in data.Quizzes) if (q != null && q.Url != null) old[q.Url] = q;
                 List<Task> prizeReads = new List<Task>();
@@ -157,7 +174,7 @@ namespace SkinClubGiveawayDesktop
                         if (HasValue(known.PrizePool)) quiz.PrizePool = known.PrizePool;
                         if (string.IsNullOrWhiteSpace(quiz.EndsAt)) quiz.EndsAt = known.EndsAt;
                     }
-                    bool needPrize = quiz.Status == "active" && !HasValue(quiz.PrizePool);
+                    bool needPrize = quiz.Status == "active" || !HasValue(quiz.PrizePool);
                     bool needEnd = string.IsNullOrWhiteSpace(quiz.EndsAt);
                     if (!needPrize && !needEnd) continue;
                     GiveawayItem target = quiz;
@@ -169,7 +186,11 @@ namespace SkinClubGiveawayDesktop
                             PageFetch detail = await FetchPageAsync(target.Url, MaxDiscoveryBytes, false);
                             if (detail.Body != null)
                             {
-                                if (needPrize) target.PrizePool = QuizFirstPrize(detail.Body);
+                                if (needPrize)
+                                {
+                                    string prize = QuizFirstPrize(detail.Body);
+                                    if (HasValue(prize)) target.PrizePool = prize; // unreadable: the saved one stays
+                                }
                                 if (needEnd) target.EndsAt = QuizEndFromPage(detail.Body);
                             }
                         }

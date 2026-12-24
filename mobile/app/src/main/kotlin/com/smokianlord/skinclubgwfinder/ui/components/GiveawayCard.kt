@@ -18,7 +18,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -228,8 +231,15 @@ fun GiveawayCard(
             horizontalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             val prize = item.prizePool.ifBlank { "-" }
+            // A quiz's prize is one line; a tap shows the full name, another tap folds it again.
+            var showFullPrize by remember(item.url) { mutableStateOf(false) }
             Row(
-                modifier = Modifier.weight(if (isQuizView) 1.4f else 1f),
+                modifier = Modifier
+                    .weight(1f)
+                    .then(
+                        if (isQuizView && prize != "-") Modifier.clickable { showFullPrize = !showFullPrize }.padding(vertical = 6.dp)
+                        else Modifier
+                    ),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (prize != "-") {
@@ -250,7 +260,7 @@ fun GiveawayCard(
                     },
                     fontSize = 12.5.sp,
                     fontWeight = if (!isQuizView && prize != "-") FontWeight.SemiBold else FontWeight.Normal,
-                    maxLines = 1,
+                    maxLines = if (isQuizView && showFullPrize) Int.MAX_VALUE else 1,
                     overflow = TextOverflow.Ellipsis
                 )
             }
@@ -287,7 +297,8 @@ fun GiveawayCard(
                 item = item,
                 isQuizView = isQuizView,
                 ended = ended,
-                modifier = Modifier.weight(1.1f)
+                // Quizzes: only as wide as its text, so it sits at the card's right edge; the prize gets the rest.
+                modifier = if (isQuizView) Modifier else Modifier.weight(1.1f)
             )
         }
 
@@ -341,6 +352,7 @@ private fun TicketOrPeopleCell(
             color = if (value == "-" || ended) ScColors.Muted else ScColors.Text,
             fontSize = 12.5.sp,
             fontWeight = FontWeight.Medium,
+            maxLines = 1,
             modifier = modifier
         )
         return

@@ -92,6 +92,22 @@ class CoreParityTests {
     }
 
     @Test
+    fun quizFirstPrize_readsEveryLayout() {
+        fun prize(label: String, worth: String?, name: String, finish: String) =
+            "<li><span>$label</span>" + (if (worth == null) "" else "<span>$worth</span>") + "<p>$name</p><div><span>$finish</span></div></li>"
+        val merch = "<html><body><h2>quiz prizes</h2><ul>" +
+            prize("place 1 prize 1", "\$359", "Nomad Knife", "Doppler Phase 1") +
+            prize("place 1 prize 2", null, "100% promocode", "Skin.Club Red Squad Hoodie - Black") +
+            prize("place 2 prize 1", "\$228", "Stiletto Knife", "Tiger Tooth") + "</ul>take part</body></html>"
+        assertEquals("\$359 Nomad Knife Doppler Phase 1 + Skin.Club Red Squad Hoodie - Black", ScannerQuizzes.quizFirstPrize(merch))
+        assertEquals("AK-47 Neon Revolution Factory New", ScannerQuizzes.quizFirstPrize(
+            "<html><body><p>1st - 2nd places</p><p>AK-47 Neon Revolution Factory New</p><p>3rd place</p><p>AK-47 Bloodsport</p></body></html>"))
+        assertEquals("Huntsman Knife Tiger Tooth Factory New", ScannerQuizzes.quizFirstPrize(
+            "<html><body><p>1st place</p><p>★ Huntsman Knife Tiger Tooth Factory New</p><p>2nd place</p><p>Driver Gloves</p></body></html>"))
+        assertEquals("-", ScannerQuizzes.quizFirstPrize("<html><body>no prizes here</body></html>"))
+    }
+
+    @Test
     fun quizzesParser_parsesLiveAndClosedQuizzes() {
         val html = """
             <article>

@@ -320,6 +320,15 @@ static class RegressionTests
         Check(Scanner.QuizFirstPrize("<html><body><h2>quiz prizes</h2><div>1st place</div><div>Huntsman Knife Tiger Tooth Factory New</div><div>2nd place</div><div>Driver Gloves</div></body></html>") == "Huntsman Knife Tiger Tooth Factory New" &&
               Scanner.QuizFirstPrize("<html><body>quiz prizes <p>1st place</p><p>AK-47 Redline Field-Tested</p><p>2nd - 4th places</p><p>Glock-18</p></body></html>") == "AK-47 Redline Field-Tested" &&
               Scanner.QuizFirstPrize("<html><body>no prizes here</body></html>") == "-", "A quiz's 1st-place prize is read from its page");
+        Func<string, string, string, string, string> placePrize = (label, worth, name, finish) => "<li><figure class=\"club-l-prize\"><div class=\"club-label\"><span class=\"club-label__text\">" + label + "</span></div>" +
+            (worth == null ? "" : "<div class=\"club-label\"><span class=\"club-label__text\">" + worth + "</span></div>") + "<p class=\"club-h5-title\">" + name + "</p><div class=\"club-h5-title\"><span>" + finish + "</span></div></figure></li>";
+        string placeOne = placePrize("place 1 prize 1", "$359", "Nomad Knife", "Doppler Phase 1") + placePrize("place 1 prize 2", null, "100% promocode", "Skin.Club Red Squad Hoodie - Black");
+        Check(Scanner.QuizFirstPrize("<html><body><h2>quiz prizes</h2><ul>" + placeOne + placePrize("place 2 prize 1", "$228", "Stiletto Knife", "Tiger Tooth") + placePrize("place 10 prize 1", "$1", "P250", "Sand") + "</ul>take part</body></html>") ==
+                "$359 Nomad Knife Doppler Phase 1 + Skin.Club Red Squad Hoodie - Black" &&
+              Scanner.QuizFirstPrize("<html><body><ul>" + placePrize("place 1 prize 1", "$359", "Nomad Knife", "Doppler Phase 1") + "</ul><h2>take part</h2></body></html>") == "$359 Nomad Knife Doppler Phase 1",
+            "The \"place 1 prize 1\" layout: every 1st-place prize is read, with its value, and no other place's");
+        Check(Scanner.QuizFirstPrize("<html><body>quiz prizes <p>1st - 2nd places</p><p>AK-47 Neon Revolution Factory New</p><p>3rd place</p><p>AK-47 Bloodsport</p></body></html>") == "AK-47 Neon Revolution Factory New",
+            "A shared 1st place (\"1st - 2nd places\") is read");
 
         // Deposits are shown as USD in one form: "2$".
         Check(Scanner.UsdAmount("US$2") == "2$" && Scanner.UsdAmount("US$$2") == "2$" && Scanner.UsdAmount("$10") == "10$" &&
@@ -555,6 +564,22 @@ static class RegressionTests
             Check(!grid.Columns["PromoCode"].Visible && !grid.Columns["MinimumDeposit"].Visible && !grid.Columns["JoinedAction"].Visible &&
                   grid.Columns["Creator"].HeaderText == "QUIZ" && grid.Columns["Ticket"].HeaderText == "PEOPLE" && grid.Columns["PrizePool"].HeaderText == "1ST PRIZE",
                 "Quizzes tab shows quiz columns and hides promocode, deposit and join");
+            // A long quiz prize stays inside its column; the full name shows only while the mouse is on it.
+            {
+                GiveawayItem longQuiz = (GiveawayItem)grid.Rows[0].Tag, shortQuiz = (GiveawayItem)grid.Rows[1].Tag;
+                string longWas = longQuiz.PrizePool, shortWas = shortQuiz.PrizePool;
+                longQuiz.PrizePool = "$359 Nomad Knife Doppler Phase 1 + Skin.Club Red Squad Hoodie - Black"; shortQuiz.PrizePool = "AK-47 Redline";
+                int prizeColumn = grid.Columns["PrizePool"].Index;
+                Func<int, int, string> hovered = delegate(int row, int column)
+                {
+                    Call(form, "SetHover", row, column, false);
+                    return (string)Call(form, "HoveredLongQuizPrize", new object[] { Rectangle.Empty });
+                };
+                Check(grid.Columns["PrizePool"].Width == 300 && hovered(0, prizeColumn) == longQuiz.PrizePool && hovered(1, prizeColumn) == null &&
+                      hovered(0, grid.Columns["Ticket"].Index) == null && hovered(-1, -1) == null,
+                    "A long quiz prize keeps the column narrow and shows in full only on hover");
+                longQuiz.PrizePool = longWas; shortQuiz.PrizePool = shortWas;
+            }
             // Order: live (ending soonest first), then closed from the most recently ended to the oldest, never by name.
             data.Quizzes.Clear();
             DateTime u = DateTime.UtcNow;
@@ -655,6 +680,24 @@ static class RegressionTests
             List<object> hosts2 = (List<object>)((Dictionary<string, object>)result2.GetType().GetField("Data").GetValue(result2))["ArchivedHosts"];
             Check(hosts.Count == 2 && hosts2.Count == 3 && hosts2.Contains("vitokng.club"),
                 "Sync keeps the sites already searched for old giveaways (joined from both sides, never dropped)");
+        }
+
+        // ---- Sync merge: the newer quiz list wins, but never loses a prize the other device knows ----
+        {
+            MethodInfo mergeDicts = typeof(WirelessSyncService).GetMethod("MergeDicts", BindingFlags.NonPublic | BindingFlags.Static);
+            Func<string, string, string, Dictionary<string, object>> quizSide = (scan, prizeA, prizeB) => new Dictionary<string, object> { { "Items", new List<object>() }, { "LastScan", scan }, { "Quizzes", new List<object> {
+                new Dictionary<string, object> { { "Url", "https://community.skin.club/en/quizzes/a" }, { "Creator", "A" }, { "Status", "ended" }, { "PrizePool", prizeA } },
+                new Dictionary<string, object> { { "Url", "https://community.skin.club/en/quizzes/b" }, { "Creator", "B" }, { "Status", "active" }, { "PrizePool", prizeB } } } } };
+            Func<Dictionary<string, object>, Dictionary<string, object>, string> mergedPrizes = delegate(Dictionary<string, object> pc, Dictionary<string, object> phone)
+            {
+                object merged = mergeDicts.Invoke(null, new object[] { pc, phone, new Dictionary<string, object>(), new Dictionary<string, object>(), "SCU-TEST", "dev" });
+                Dictionary<string, object> mergedData = (Dictionary<string, object>)merged.GetType().GetField("Data").GetValue(merged);
+                return string.Join(",", ((List<object>)mergedData["Quizzes"]).Select(q => (string)((Dictionary<string, object>)q)["PrizePool"]).ToArray());
+            };
+            string older = "2026-12-20T10:00:00Z", newer = "2026-12-21T10:00:00Z";
+            Check(mergedPrizes(quizSide(older, "Knife", "Old"), quizSide(newer, "-", "New")) == "Knife,New" &&
+                  mergedPrizes(quizSide(newer, "-", "New"), quizSide(older, "Knife", "Old")) == "Knife,New",
+                "Sync keeps a quiz prize only one device knows, and otherwise takes the newer list's");
         }
 
         // ---- The page design used since December 2026 (club-*), in several languages ----

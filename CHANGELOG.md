@@ -1,5 +1,18 @@
 # Changelog
 
+## [2.5.7] - 2026-12-24
+
+### Quizzes (Desktop and Android)
+- Fixed: the 1st-place prize was missing for quizzes in the site's new layout ("place 1 prize 1"). Every 1st-place prize is read, with its value.
+- Fixed: a shared 1st place ("1st - 2nd places") was not read.
+- Closed quizzes without a saved prize get it from their own page. A live quiz's prize is checked again on every refresh; if the page cannot be read, the saved prize stays.
+- Sync keeps a quiz prize or end time that only one device knows.
+- A long prize stays on one line. The full name shows while the mouse is on it (desktop) or after a tap (Android).
+- Android: the number of people is at the right edge of the card.
+
+### New creator (Desktop and Android)
+- MojoOnPc added to the built-in list, now 108.
+
 ## [2.5.6] - 2026-12-22
 
 ### New creators (Desktop and Android)

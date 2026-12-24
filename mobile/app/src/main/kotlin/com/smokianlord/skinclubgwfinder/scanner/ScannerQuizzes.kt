@@ -19,7 +19,10 @@ object ScannerQuizzes {
     private val quizPeopleRegex = Regex("""club-giveaway-ticket-info__col[^>]*>\s*<div[^>]*>[^<]*</div>\s*<div[^>]*>\s*([0-9][0-9.,\s]*)<""", RegexOption.IGNORE_CASE)
     private val quizEndRegex = Regex("""data-countdown-ticket\s*=\s*["']([^"']+)["']""", RegexOption.IGNORE_CASE)
     private val quizClosedRegex = Regex("""club-giveaway-ticket-info--closed""", RegexOption.IGNORE_CASE)
-    private val quizFirstPrizeRegex = Regex("""1st\s+place\s+(.{3,90}?)\s+(?:\d+(?:st|nd|rd|th)\b|for\s+everyone|take\s+a?\s*part|step\s+1)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val quizFirstPrizeRegex = Regex("""1st(?:\s*[-–]\s*\d+(?:st|nd|rd|th))?\s+places?\s+(.{3,90}?)\s+(?:\d+(?:st|nd|rd|th)\b|for\s+everyone|take\s+a?\s*part|step\s+1)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    // The layout used since December 2026: "place 1 prize 1 $359 Nomad Knife Doppler Phase 1 place 1 prize 2 ...".
+    private val quizPlaceOnePrizeRegex = Regex("""\bplace\s+1(?:\s*[-–]\s*\d+)?\s+prize\s+\d+\s+(.{3,120}?)\s+(?=place\s+\d+(?:\s*[-–]\s*\d+)?\s+prize\s+\d|for\s+everyone|take\s+a?\s*part|step\s+1)""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
+    private val quizPromoItemRegex = Regex("""^100\s*%\s*promo\s?code\s+""", RegexOption.IGNORE_CASE)
     private val quizEndsDateRegex = Regex("""\bends\s+(\d{4}-\d{2}-\d{2})\b""", RegexOption.IGNORE_CASE)
     private val endsDateFmt = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm", Locale.US)
 
@@ -115,12 +118,19 @@ object ScannerQuizzes {
         return null
     }
 
+    // A place can be shared ("1st - 2nd places ...") and, in the newer layout, have several prizes: all are joined.
     fun quizFirstPrize(html: String?): String {
         if (html.isNullOrEmpty()) return "-"
         val flatText = ScannerParsing.htmlToText(html).replace('\n', ' ')
-        val m = quizFirstPrizeRegex.find(flatText) ?: return "-"
-        val prize = Regex("""\s+""").replace(m.groupValues[1], " ").trim().trimStart('★', ' ')
-        return prize.ifEmpty { "-" }
+        var raw = quizPlaceOnePrizeRegex.findAll(flatText).map { it.groupValues[1] }.toList()
+        if (raw.isEmpty()) raw = listOfNotNull(quizFirstPrizeRegex.find(flatText)?.groupValues?.get(1))
+        return raw.map { cleanQuizPrize(it) }.filter { it.isNotEmpty() }.joinToString(" + ").ifEmpty { "-" }
+    }
+
+    // Merchandise is given as "100% promocode <item>": only the item is of interest.
+    private fun cleanQuizPrize(raw: String): String {
+        val prize = Regex("""\s+""").replace(raw, " ").trim().trimStart('★', ' ')
+        return quizPromoItemRegex.replace(prize, "")
     }
 
     fun tryQuizEnd(quiz: GiveawayItem?): Instant? =

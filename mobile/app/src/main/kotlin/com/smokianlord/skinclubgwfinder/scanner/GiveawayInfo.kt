@@ -124,7 +124,8 @@ object GiveawayInfo {
         "Softwilly" to "softwilly.club",
         "SoloBean" to "solobean.club",
         "Unspeakable" to "theunspeakable.club",
-        "Zerrgy" to "zerrgy.club"
+        "Zerrgy" to "zerrgy.club",
+        "MojoOnPc" to "mojoonpc.club"
     )
 
     private val domainCreators: Map<String, String> = buildMap {

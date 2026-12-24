@@ -63,7 +63,8 @@ namespace SkinClubGiveawayDesktop
             {"Chedid", "iamchedid.club"}, {"Imantado", "imantado.club"}, {"Its voo", "itsvoo.club"}, {"Jcorko", "jcorko.club"},
             {"JonVlogs", "jonvlogs.club"}, {"Monkdl", "monkdl.club"}, {"naoww", "naoww.club"}, {"NESTAZZZ", "nestazzz.club"},
             {"pigzadaxd", "pigzadaxd.club"}, {"POKER", "pokersc.club"}, {"RemValorant", "remvalorant.club"}, {"saragalovic", "saragalovic.club"},
-            {"Softwilly", "softwilly.club"}, {"SoloBean", "solobean.club"}, {"Unspeakable", "theunspeakable.club"}, {"Zerrgy", "zerrgy.club"}
+            {"Softwilly", "softwilly.club"}, {"SoloBean", "solobean.club"}, {"Unspeakable", "theunspeakable.club"}, {"Zerrgy", "zerrgy.club"},
+            {"MojoOnPc", "mojoonpc.club"}
         };
 
         private static readonly Dictionary<string, string> CreatorDomains = BuiltInCreators;
