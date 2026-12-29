@@ -301,6 +301,7 @@ object JsonCodec {
             quizzes = rawQuizzes,
             lastScan = root.str("LastScan"),
             lastDeepScan = root.str("LastDeepScan"),
+            lastWebSearch = root.str("LastWebSearch"),
             archivedHosts = (root["ArchivedHosts"] as? List<Any?>).orEmpty().mapNotNull { (it as? String)?.trim()?.ifEmpty { null } }
         )
     }
@@ -311,6 +312,7 @@ object JsonCodec {
         root["Quizzes"] = data.quizzes.map { encodeGiveawayItem(it, includeSyncExtras) }
         root["LastScan"] = data.lastScan
         root["LastDeepScan"] = data.lastDeepScan
+        root["LastWebSearch"] = data.lastWebSearch
         root["ArchivedHosts"] = data.archivedHosts
         return SimpleJson.stringify(root)
     }
@@ -319,7 +321,7 @@ object JsonCodec {
         val root = SimpleJson.parseObject(json)
         val defaults = AppSettings()
         return AppSettings(
-            refreshMinutes = root.intOr("RefreshMinutes", defaults.refreshMinutes),
+            dailyRefresh = root.strOr("DailyRefresh", defaults.dailyRefresh),
             autoDeepSearchMinutes = root.intOr("AutoDeepSearchMinutes", defaults.autoDeepSearchMinutes),
             historyLimit = root.intOr("HistoryLimit", defaults.historyLimit),
             notifications = root.boolOr("Notifications", defaults.notifications),
@@ -333,14 +335,15 @@ object JsonCodec {
             syncPort = root.intOr("SyncPort", defaults.syncPort),
             customSyncUrl = root.strOr("CustomSyncUrl", defaults.customSyncUrl),
             wirelessSyncEnabled = root.boolOr("WirelessSyncEnabled", defaults.wirelessSyncEnabled),
-            steamIdentity = root.strOr("SteamIdentity", defaults.steamIdentity)
+            steamIdentity = root.strOr("SteamIdentity", defaults.steamIdentity),
+            backgroundChecks = root.boolOr("BackgroundChecks", defaults.backgroundChecks)
         ).normalized()
     }
 
     fun encodeSettings(s: AppSettings): String {
         val n = s.normalized()
         val m = LinkedHashMap<String, Any?>()
-        m["RefreshMinutes"] = n.refreshMinutes
+        m["DailyRefresh"] = n.dailyRefresh
         m["AutoDeepSearchMinutes"] = n.autoDeepSearchMinutes
         m["HistoryLimit"] = n.historyLimit
         m["Notifications"] = n.notifications
@@ -355,6 +358,7 @@ object JsonCodec {
         m["CustomSyncUrl"] = n.customSyncUrl
         m["WirelessSyncEnabled"] = n.wirelessSyncEnabled
         m["SteamIdentity"] = n.steamIdentity
+        m["BackgroundChecks"] = n.backgroundChecks
         return SimpleJson.stringify(m)
     }
 

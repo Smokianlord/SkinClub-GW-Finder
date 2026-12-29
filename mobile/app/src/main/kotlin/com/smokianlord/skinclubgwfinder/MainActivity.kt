@@ -14,7 +14,6 @@ import androidx.core.content.ContextCompat
 import com.smokianlord.skinclubgwfinder.ui.MainViewModel
 import com.smokianlord.skinclubgwfinder.ui.SkinClubAppScreen
 import com.smokianlord.skinclubgwfinder.ui.theme.SkinClubMobileTheme
-import java.nio.charset.StandardCharsets
 
 class MainActivity : ComponentActivity() {
     private val viewModel: MainViewModel by viewModels()
@@ -24,27 +23,12 @@ class MainActivity : ComponentActivity() {
 
     private val exportLauncher =
         registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-            if (uri == null) return@registerForActivityResult
-            try {
-                contentResolver.openOutputStream(uri)?.use { os ->
-                    os.write(viewModel.exportDataJson().toByteArray(StandardCharsets.UTF_8))
-                }
-            } catch (_: Exception) {
-            }
+            if (uri != null) viewModel.exportList(uri)
         }
 
     private val importLauncher =
         registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-            if (uri == null) return@registerForActivityResult
-            try {
-                val text = contentResolver.openInputStream(uri)?.bufferedReader(StandardCharsets.UTF_8)?.use {
-                    it.readText()
-                }
-                if (!text.isNullOrBlank()) {
-                    viewModel.importJsonAndMerge(text)
-                }
-            } catch (_: Exception) {
-            }
+            if (uri != null) viewModel.importList(uri)
         }
 
     override fun onCreate(savedInstanceState: Bundle?) {

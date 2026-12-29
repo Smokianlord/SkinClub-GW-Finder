@@ -31,7 +31,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
@@ -82,7 +81,6 @@ fun SkinClubAppScreen(
     onImportJson: () -> Unit
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
-    val logsText by viewModel.logsFlow.collectAsStateWithLifecycle()
 
     var showAddLinks by remember { mutableStateOf(false) }
     var showSettings by remember { mutableStateOf(false) }
@@ -366,21 +364,22 @@ fun SkinClubAppScreen(
                     ScanStripBar(active = state.scanning || state.syncing)
 
                     if (state.activeTab == MainTab.LOGS) {
-                        val scrollState = rememberScrollState()
-                        Box(
+                        val logLines by viewModel.logLines.collectAsStateWithLifecycle(initialValue = null)
+                        LazyColumn(
                             modifier = Modifier
                                 .fillMaxSize()
-                                .background(ScColors.LogsBg)
-                                .verticalScroll(scrollState)
-                                .padding(10.dp)
+                                .background(ScColors.LogsBg),
+                            contentPadding = PaddingValues(10.dp)
                         ) {
-                            Text(
-                                text = logsText.ifBlank { "No activity logs yet." },
-                                color = ScColors.LogsText,
-                                fontFamily = FontFamily.Monospace,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
-                            )
+                            items(logLines?.ifEmpty { listOf("No activity logs yet.") }.orEmpty()) { line ->
+                                Text(
+                                    text = line,
+                                    color = ScColors.LogsText,
+                                    fontFamily = FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 16.sp
+                                )
+                            }
                         }
                     } else if (state.items.isEmpty()) {
                         EmptyStateView(state = state)
@@ -408,7 +407,6 @@ fun SkinClubAppScreen(
                                     isQuizView = isQuiz,
                                     isJoinedView = isJoined,
                                     isHistoryView = isHistory,
-                                    scanning = state.scanning,
                                     onOpenUrl = onOpenUrlCb,
                                     onCopyUrl = onCopyUrlCb,
                                     onCopyPromo = onCopyPromoCb,

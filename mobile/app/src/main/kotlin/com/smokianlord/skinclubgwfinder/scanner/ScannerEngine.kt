@@ -158,20 +158,12 @@ object ScannerEngine {
 
     private fun buildProbeUrl(host: String, slug: String): String = "https://$host/$slug/"
 
-    private fun fastProbeSlugs(): List<String> {
-        val slugs = LinkedHashSet<String>()
-        val today = LocalDate.now()
-        val fmt = DateTimeFormatter.ofPattern("ddMMyy", Locale.US)
-        for (offset in 0..8L) {
-            slugs.add(fmt.format(today.minusDays(offset)))
-        }
-        for (monthOffset in -1..2L) {
-            val month = today.minusMonths(monthOffset).withDayOfMonth(1)
-            for (day in 1..2) {
-                slugs.add(fmt.format(month.withDayOfMonth(day)))
-            }
-        }
-        return slugs.toList()
+    // The dated links each creator site is probed for. The first two digits are the giveaway's number in that
+    // month, not a day: every giveaway found so far is number 01, 02 or 03. Next month is included because a
+    // page can go up a few days early; two months back are kept for late finds. Same as the desktop app.
+    internal fun fastProbeSlugs(today: LocalDate = LocalDate.now()): List<String> {
+        val month = DateTimeFormatter.ofPattern("MMyy", Locale.US)
+        return (-1..2L).flatMap { back -> (1..3).map { "0$it" + month.format(today.minusMonths(back)) } }
     }
 
     // The old-giveaway search (History tab, "Find old giveaways") goes back to this month: two years
@@ -387,6 +379,33 @@ object ScannerEngine {
         return Duration.between(last, nowUtc) >= interval
     }
 
+    // YouTube and web search bring in very few giveaways (5 of the first 276) for hundreds of large pages, so
+    // the automatic Deep Search includes them once a day. The Deep Search button always does.
+    fun webSearchDue(lastWebSearchIso: String?, nowUtc: Instant): Boolean {
+        val last = DateUtils.parseInstantUtc(lastWebSearchIso) ?: return true
+        // A time in the future means the phone's clock was changed.
+        return Duration.between(last, nowUtc) >= Duration.ofHours(24) || Duration.between(nowUtc, last) > Duration.ofMinutes(10)
+    }
+
+    // A search site that keeps refusing is left alone for the rest of the Deep Search: more requests only make
+    // the block last longer. Host -> failed requests in a row.
+    internal const val GIVE_UP_AFTER = 5
+    private val sourceTrouble = HashMap<String, Int>()
+
+    internal fun resetSources() = synchronized(sourceTrouble) { sourceTrouble.clear() }
+
+    internal fun sourceGivenUp(host: String): Boolean = synchronized(sourceTrouble) { (sourceTrouble[host] ?: 0) >= GIVE_UP_AFTER }
+
+    internal fun noteSourceAnswer(host: String, ok: Boolean) {
+        val gaveUp = synchronized(sourceTrouble) {
+            val failed = sourceTrouble[host] ?: 0
+            if (failed >= GIVE_UP_AFTER) return // requests already on their way do not reopen it
+            sourceTrouble[host] = if (ok) 0 else failed + 1
+            !ok && failed + 1 == GIVE_UP_AFTER
+        }
+        if (gaveUp) ActivityLog.write("WARN", "$host keeps refusing; skipping it for the rest of this Deep Search")
+    }
+
     suspend fun validateCandidate(
         c: Candidate,
         throttle: Semaphore,
@@ -533,9 +552,12 @@ object ScannerEngine {
     }
 
     private suspend fun getStringSafe(url: String, settings: AppSettings): String {
+        val host = try { URI(url).host.orEmpty() } catch (_: Exception) { "" }
+        if (sourceGivenUp(host)) return ""
         return try {
             ActivityLog.write("SOURCE", "Fetching $url")
             val fetched = fetchPage(url, MAX_DISCOVERY_BYTES, false, settings)
+            noteSourceAnswer(host, fetched.status != 403 && fetched.status != 429 && fetched.status < 500)
             if (fetched.status < 200 || fetched.status > 299) {
                 ActivityLog.write("ERROR", "HTTP ${fetched.status} fetching $url")
                 if (fetched.status == 429 || fetched.status >= 500) discoveryFailuresCounter.incrementAndGet()
@@ -548,6 +570,7 @@ object ScannerEngine {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            noteSourceAnswer(host, false)
             discoveryFailuresCounter.incrementAndGet()
             ActivityLog.write("ERROR", "Source failed after retries: $url — ${e.message}")
             ""
@@ -912,6 +935,7 @@ object ScannerEngine {
             quizzes = nextQuizzes,
             lastScan = scanned.lastScan ?: live.lastScan,
             lastDeepScan = scanned.lastDeepScan ?: live.lastDeepScan,
+            lastWebSearch = scanned.lastWebSearch ?: live.lastWebSearch,
             archivedHosts = (live.archivedHosts + scanned.archivedHosts).distinctBy { it.lowercase(Locale.ROOT) }
         )
     }
@@ -969,12 +993,15 @@ object ScannerEngine {
                 i.winIdentity != identity -> true
                 else -> {
                     val endedAt = GiveawayInfo.recency(i)
-                    i.resultsCheckedAt == null && endedAt != Instant.MIN && endedAt.isAfter(waitFrom)
+                    (i.resultsCheckedAt == null && endedAt != Instant.MIN && endedAt.isAfter(waitFrom)) ||
+                        WinCheck.conditionMissing(i, Instant.now())
                 }
             }
         }
         val due = items.indices.filter(isDue).toMutableList()
         if (due.isEmpty()) return
+        // Your own wins, read again only for the skin's condition. Such a check never takes a win away.
+        val known = due.filter { !items[it].wonPrize.isNullOrEmpty() && items[it].winIdentity == identity }.toHashSet()
         phase = "Checking winners lists for your prizes"
         ActivityLog.write("WINS", "Checking ${due.size} ended giveaway(s) for your prizes")
         val throttle = Semaphore(settings.probeConcurrency)
@@ -1004,7 +1031,8 @@ object ScannerEngine {
             val winners = lists[n] ?: return@forEachIndexed   // page not read: try again next time
             var item = WinCheck.switchProfile(items[idx], identity).copy(winIdentity = identity)
             if (winners.isNotEmpty()) {
-                val prize = winners.filter { WinCheck.isMine(it, key, learned) }.joinToString("; ") { it.prize }
+                val found = winners.filter { WinCheck.isMine(it, key, learned) }.joinToString("; ") { it.prize }
+                val prize = if (found.isEmpty() && idx in known) item.wonPrize.orEmpty() else found
                 if (prize.isNotEmpty() && item.wonPrize.isNullOrEmpty()) {
                     newWins++
                     ActivityLog.write("WON", "${item.creator} ${item.url} — $prize")
@@ -1071,25 +1099,29 @@ object ScannerEngine {
             val updatedQuizzes = refreshQuizzes(data.quizzes, settings) ?: data.quizzes
             checkWins(mutableItems, settings)
             val nowIso = DateUtils.nowUtcIso()
-            ActivityLog.write("SCAN", "Refresh complete; ${updates.size} pages checked")
+            // Without a connection nothing was refreshed: the daily Refresh is then tried again later.
+            val offline = updates.isNotEmpty() && updates.all { it.unreachable }
+            ActivityLog.write("SCAN", if (offline) "Refresh: none of the ${updates.size} pages could be reached" else "Refresh complete; ${updates.size} pages checked")
             data.copy(
                 items = mutableItems,
                 quizzes = updatedQuizzes,
-                lastScan = nowIso
+                lastScan = if (offline) data.lastScan else nowIso
             )
         } finally {
             phase = "Idle"
         }
     }
 
-    suspend fun deepScan(data: AppData, settings: AppSettings): AppData = scanMutex.withLock {
+    // webSearch: also read YouTube, partner socials and web search, not only the creator sites and Telegram.
+    suspend fun deepScan(data: AppData, settings: AppSettings, webSearch: Boolean = true): AppData = scanMutex.withLock {
         try {
             phase = "Deep Search: reading sources and checking pages"
             sourcesReadCounter.set(0)
             discoveryFailuresCounter.set(0)
             lastUnreachable = 0
             resetChecks(0)
-            ActivityLog.write("SCAN", "Deep Search started: Telegram, YouTube, partner socials and web search")
+            ActivityLog.write("SCAN", "Deep Search started: creator sites and Telegram" + if (webSearch) ", YouTube, partner socials and web search" else " (YouTube and web search run once a day)")
+            resetSources()
 
             val knownKeys = data.items.mapNotNull { GiveawayInfo.giveawayKey(it.url).ifEmpty { null } }.toHashSet()
             val knownItems = data.items.associateBy { GiveawayInfo.giveawayKey(it.url) }
@@ -1124,9 +1156,9 @@ object ScannerEngine {
                     }.awaitAll()
                 }
                 val tgJob = async(Dispatchers.IO) { discoverTelegram(settings) }
-                val ytJob = async(Dispatchers.IO) { discoverYoutube(settings) }
-                val socialJob = async(Dispatchers.IO) { discoverPartnerSocials(settings) }
-                val webJob = async(Dispatchers.IO) { discoverWeb(settings) }
+                val ytJob = async(Dispatchers.IO) { if (webSearch) discoverYoutube(settings) else emptyList() }
+                val socialJob = async(Dispatchers.IO) { if (webSearch) discoverPartnerSocials(settings) else emptyList() }
+                val webJob = async(Dispatchers.IO) { if (webSearch) discoverWeb(settings) else emptyList() }
 
                 val discovered = ArrayList<Candidate>().apply {
                     addAll(tgJob.await())
@@ -1173,7 +1205,8 @@ object ScannerEngine {
                 items = mutableItems,
                 quizzes = updatedQuizzes,
                 lastScan = nowIso,
-                lastDeepScan = nowIso
+                lastDeepScan = nowIso,
+                lastWebSearch = if (webSearch) nowIso else data.lastWebSearch
             )
         } finally {
             phase = "Idle"

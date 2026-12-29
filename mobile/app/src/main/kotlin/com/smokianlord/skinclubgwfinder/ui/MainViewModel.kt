@@ -9,6 +9,9 @@ import android.net.Uri
 import androidx.compose.runtime.Immutable
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import com.smokianlord.skinclubgwfinder.background.Alerts
+import com.smokianlord.skinclubgwfinder.background.BackgroundChecks
+import com.smokianlord.skinclubgwfinder.background.DailyRefresh
 import com.smokianlord.skinclubgwfinder.data.ActivityLog
 import com.smokianlord.skinclubgwfinder.data.DataStore
 import com.smokianlord.skinclubgwfinder.data.JsonCodec
@@ -16,6 +19,7 @@ import com.smokianlord.skinclubgwfinder.model.AppData
 import com.smokianlord.skinclubgwfinder.model.AppSettings
 import com.smokianlord.skinclubgwfinder.model.FilterField
 import com.smokianlord.skinclubgwfinder.model.GiveawayItem
+import com.smokianlord.skinclubgwfinder.model.JoinedEditRecord
 import com.smokianlord.skinclubgwfinder.model.MainTab
 import com.smokianlord.skinclubgwfinder.model.ProfilesState
 import com.smokianlord.skinclubgwfinder.model.QrSyncPayload
@@ -36,23 +40,30 @@ import com.smokianlord.skinclubgwfinder.sync.SyncMerger
 import com.smokianlord.skinclubgwfinder.sync.WirelessApplyPayload
 import com.smokianlord.skinclubgwfinder.sync.WirelessExportSnapshot
 import com.smokianlord.skinclubgwfinder.util.DateUtils
-import com.smokianlord.skinclubgwfinder.util.NotificationHelper
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import java.io.IOException
 import java.math.BigDecimal
 import java.security.MessageDigest
 import java.time.Instant
 import java.time.LocalDate
+import java.time.ZonedDateTime
 import java.util.Locale
 
 @Immutable
@@ -127,7 +138,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         MainTab.QUIZZES to SortState(SortColumn.DEADLINE, true)
     )
 
-    private val endingNotified = HashSet<String>()
     private var lastAutoDeepAttemptUtc: Instant? = null
     private var autoLoopJob: Job? = null
     private var progressJob: Job? = null
@@ -179,17 +189,67 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _uiState = MutableStateFlow(MainUiState(statusText = "Loading..."))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
-    val logsFlow: StateFlow<String> = ActivityLog.textFlow
+    // Runs only while the Logs tab is open.
+    val logLines: Flow<List<String>> = flow {
+        var seen = -1L
+        while (true) {
+            ActivityLog.linesSince(seen)?.let { (version, lines) -> seen = version; emit(lines) }
+            delay(400)
+        }
+    }.flowOn(Dispatchers.Default)
+
+    // Not tied to the screen, so a save that has started is finished even when the app is being closed.
+    private val saveScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    // The list, joined marks and pairing are changed on the main thread only and saved in the background in
+    // that same order, so an older copy is never written over a newer one.
+    private fun keepList(changed: AppData): Job {
+        val owner = currentActiveProfile().userId
+        val data = DataStore.tagWithUser(changed, owner)
+        appData = data
+        return saveInOrder { dataStore.saveForUser(owner, data, settings) }
+    }
+
+    private fun keepSyncMeta(changed: SyncMeta): Job {
+        val owner = currentActiveProfile().userId
+        syncMeta = changed
+        return saveInOrder { dataStore.saveSyncMetaForUser(owner, changed) }
+    }
+
+    private fun saveInOrder(write: () -> Unit): Job = saveScope.launch {
+        storeMutex.withLock {
+            try {
+                withContext(Dispatchers.IO) { write() }
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Saving failed: ${e.message}")
+                showInfo("Could not save", "The last change could not be saved on this phone (${e.message}). Check that there is free storage.")
+            }
+        }
+    }
+
+    private fun showInfo(title: String, message: String) {
+        _uiState.update { it.copy(infoDialogTitle = title, infoDialogMessage = message) }
+    }
+
+    private fun showRestoreNote() {
+        dataStore.restoreNote?.let { showInfo("List restored", it) }
+        dataStore.restoreNote = null
+    }
+
+    private val backgroundCheck: suspend () -> Boolean = { refreshFromBackground() }
 
     init {
         WebRenderer.init(application)
+        BackgroundChecks.appOpened(backgroundCheck)
         viewModelScope.launch {
-            val loaded = withContext(Dispatchers.IO) {
-                val pState = dataStore.loadProfilesState()
-                val loadedSettings = dataStore.loadSettings()
-                val loadedData = dataStore.load(loadedSettings)
-                val loadedMeta = dataStore.loadSyncMeta()
-                listOf(pState, loadedSettings, loadedData, loadedMeta)
+            val loaded = BackgroundChecks.guard.appLoads {
+                withContext(Dispatchers.IO) {
+                    val pState = dataStore.loadProfilesState()
+                    val loadedSettings = dataStore.loadSettings()
+                    val loadedData = dataStore.load(loadedSettings)
+                    val loadedMeta = dataStore.loadSyncMeta()
+                    listOf(pState, loadedSettings, loadedData, loadedMeta)
+                }
             }
             profilesState = loaded[0] as ProfilesState
             settings = loaded[1] as AppSettings
@@ -198,13 +258,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val active = currentActiveProfile()
             ActivityLog.write(
                 "APP",
-                "Ready (Mobile v2.5.7). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
+                "Ready (Mobile v2.6.0). User ${active.displayName} (${active.userId}) · ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes."
             )
             _uiState.update { it.copy(statusText = "Ready") }
             refreshWirelessServerState()
             initialLoadCompleted = true
+            showRestoreNote()
             render()
             startAutoTimer()
+            BackgroundChecks.schedule(getApplication<Application>(), settings)
             probeUsbBridgeSilent()
         }
     }
@@ -245,10 +307,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun toggleJoin(item: GiveawayItem) {
-        if (_uiState.value.scanning) {
-            showToast("Wait for scan to finish")
-            return
-        }
+        // Works while a scan runs too: a scan reads a copy of the list, and its results are merged back without
+        // touching Joined (ScannerEngine.applyScanResults).
         val tab = _uiState.value.activeTab
         val key = GiveawayInfo.giveawayKey(item.url)
         val nowIso = DateUtils.nowUtcIso()
@@ -262,8 +322,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
         val newJoinedState = updatedItems.firstOrNull { GiveawayInfo.giveawayKey(it.url) == key }?.joined ?: false
-        val updatedData = appData.copy(items = updatedItems)
-        appData = updatedData
+        keepList(appData.copy(items = updatedItems))
+        keepSyncMeta(syncMeta.copy(joinedEdits = syncMeta.joinedEdits + (key to JoinedEditRecord(newJoinedState, nowIso))))
 
         val msg = if (newJoinedState) "Saved to Joined" else "Removed from Joined"
         _uiState.update {
@@ -274,15 +334,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
         showToast(if (newJoinedState) "SAVED TO JOINED" else "REMOVED FROM JOINED")
         render()
-
-        val settingsSnap = settings
-        viewModelScope.launch(Dispatchers.IO) {
-            storeMutex.withLock {
-                dataStore.save(updatedData, settingsSnap)
-                val updatedMeta = dataStore.recordJoinedEdit(key, newJoinedState, nowIso)
-                syncMeta = updatedMeta
-            }
-        }
     }
 
     fun copyText(value: String, label: String) {
@@ -326,7 +377,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             showToast("Logs are empty")
             return
         }
-        copyText(text, "LOGS COPIED")
+        // The clipboard refuses very large texts; the newest lines are the useful ones.
+        copyText(text.takeLast(200_000), "LOGS COPIED")
     }
 
     fun dismissInfoDialog() {
@@ -341,13 +393,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val firstScan = appData.lastScan.isNullOrBlank()
             setScanning(true, if (manual) "Checking tickets and deadlines..." else "Refreshing live status...")
             try {
-                ScannerEngine.quickRefresh = manual
+                // Also the automatic one is the quick check: tickets, deadlines and winners, without a browser.
+                ScannerEngine.quickRefresh = true
                 val snapshot = appData.copy()
                 val refreshed = withContext(Dispatchers.IO) {
                     ScannerEngine.refreshSaved(snapshot, settings)
                 }
-                appData = ScannerEngine.applyScanResults(appData, refreshed)
-                appData = dataStore.save(appData, settings)
+                keepList(ScannerEngine.applyScanResults(appData, refreshed))
                 render()
                 if (!manual && !firstScan) notifyChanges(before)
                 notifyWins(wonBefore)
@@ -383,8 +435,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 val snapshot = appData.copy()
                 val scanned = withContext(Dispatchers.IO) { ScannerEngine.findOldGiveaways(snapshot, settings) }
-                appData = ScannerEngine.applyScanResults(appData, scanned)
-                appData = dataStore.save(appData, settings)
+                keepList(ScannerEngine.applyScanResults(appData, scanned))
                 render()
                 notifyWins(wonBefore)
                 val left = ScannerEngine.pendingArchiveSites(appData).size
@@ -419,11 +470,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             try {
                 ScannerEngine.recheckDeadlines = manual
                 val snapshot = appData.copy()
+                val webSearch = manual || ScannerEngine.webSearchDue(snapshot.lastWebSearch, Instant.now())
                 val scanned = withContext(Dispatchers.IO) {
-                    ScannerEngine.deepScan(snapshot, settings)
+                    ScannerEngine.deepScan(snapshot, settings, webSearch)
                 }
-                appData = ScannerEngine.applyScanResults(appData, scanned)
-                appData = dataStore.save(appData, settings)
+                keepList(ScannerEngine.applyScanResults(appData, scanned))
                 render()
                 if (!manual && !firstScan) notifyChanges(before)
                 notifyWins(wonBefore)
@@ -484,9 +535,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val validated = withContext(Dispatchers.IO) {
                     ScannerEngine.validateMany(links, knownMap, settings)
                 }
+                // Read again here: a giveaway may have been joined while the links were checked.
                 val mutable = appData.items.toMutableList()
                 ScannerEngine.mergeItems(mutable, validated)
-                appData = dataStore.save(appData.copy(items = mutable), settings)
+                keepList(appData.copy(items = mutable))
                 render()
 
                 val active = validated.count { it.status == "active" }
@@ -525,9 +577,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun saveSettings(updated: AppSettings) {
         settings = dataStore.saveSettings(updated)
-        appData = dataStore.save(appData, settings)
         refreshWirelessServerState()
         startAutoTimer()
+        BackgroundChecks.schedule(getApplication<Application>(), settings)
         render()
         showToast("SETTINGS SAVED")
     }
@@ -555,27 +607,36 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         appData = dataStore.load(settings)
         syncMeta = dataStore.loadSyncMeta()
         refreshWirelessServerState()
+        showRestoreNote()
         render()
     }
 
-    fun createUserProfile(displayName: String) {
+    // Waits for the saves still under way, so that the files read next are up to date.
+    private fun changeProfile(then: () -> Unit = {}, change: () -> Unit) {
+        viewModelScope.launch {
+            storeMutex.withLock {
+                change()
+                reloadActiveProfileState()
+            }
+            then()
+        }
+    }
+
+    fun createUserProfile(displayName: String) = changeProfile {
         val created = dataStore.createProfile(displayName)
         ActivityLog.write("USER", "Created profile ${created.displayName} (${created.userId})")
-        reloadActiveProfileState()
         showToast("USER ${created.displayName.uppercase()}")
     }
 
-    fun switchUserProfile(userId: String) {
+    fun switchUserProfile(userId: String) = changeProfile {
         val switched = dataStore.switchProfile(userId)
         ActivityLog.write("USER", "Switched to profile ${switched.displayName} (${switched.userId})")
-        reloadActiveProfileState()
         showToast("SWITCHED TO ${switched.displayName.uppercase()}")
     }
 
-    fun renameUserProfile(userId: String, newName: String) {
+    fun renameUserProfile(userId: String, newName: String) = changeProfile {
         val renamed = dataStore.renameProfile(userId, newName)
         ActivityLog.write("USER", "Renamed profile ${renamed.userId} to ${renamed.displayName}")
-        reloadActiveProfileState()
         showToast("PROFILE RENAMED")
     }
 
@@ -623,25 +684,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun resolveQrMismatchMerge() {
         val qr = _uiState.value.pendingQrMismatch ?: return
         _uiState.update { it.copy(pendingQrMismatch = null) }
-        val active = currentActiveProfile()
-        val unified = dataStore.mergeProfileInto(
-            sourceUserId = active.userId,
-            targetUserId = qr.userId,
-            targetName = qr.userName.ifBlank { active.displayName },
-            settings = settings
-        )
-        ActivityLog.write("USER", "Merged ${active.userId} into ${unified.displayName} (${unified.userId})")
-        reloadActiveProfileState()
-        executeQrSync(qr)
+        changeProfile(then = { executeQrSync(qr) }) {
+            val active = currentActiveProfile()
+            val unified = dataStore.mergeProfileInto(
+                sourceUserId = active.userId,
+                targetUserId = qr.userId,
+                targetName = qr.userName.ifBlank { active.displayName },
+                settings = settings
+            )
+            ActivityLog.write("USER", "Merged ${active.userId} into ${unified.displayName} (${unified.userId})")
+        }
     }
 
     fun resolveQrMismatchSwitchProfile() {
         val qr = _uiState.value.pendingQrMismatch ?: return
         _uiState.update { it.copy(pendingQrMismatch = null) }
-        val profile = dataStore.createProfile(qr.userName.ifBlank { qr.userId }, qr.userId)
-        ActivityLog.write("USER", "Activated separate profile ${profile.displayName} (${profile.userId})")
-        reloadActiveProfileState()
-        executeQrSync(qr)
+        changeProfile(then = { executeQrSync(qr) }) {
+            val profile = dataStore.createProfile(qr.userName.ifBlank { qr.userId }, qr.userId)
+            ActivityLog.write("USER", "Activated separate profile ${profile.displayName} (${profile.userId})")
+        }
     }
 
     fun resolveQrMismatchKeepCurrent() {
@@ -679,7 +740,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             urls = qr.urls,
             port = qr.port
         )
-        syncMeta = dataStore.saveSyncMeta(syncMeta.copy(lastPairedQrJson = qrSnapshotJson))
+        keepSyncMeta(syncMeta.copy(lastPairedQrJson = qrSnapshotJson))
         _uiState.update {
             it.copy(
                 syncing = true,
@@ -703,13 +764,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (pcLimit != null && pcLimit > settings.historyLimit) {
                     settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
                 }
-                appData = dataStore.save(afterSync(sent, res.mergedData), settings)
+                keepList(afterSync(sent, res.mergedData))
                 val nowIso = DateUtils.nowUtcIso()
                 val detail = buildString {
                     append("+${res.addedFromPc} new, ${res.updatedItems} updated, ${res.quizzesCount} quizzes.")
                     if (res.message.isNotBlank()) append(" ${res.message}")
                 }
-                syncMeta = dataStore.saveSyncMeta(
+                keepSyncMeta(
                     syncMeta.copy(
                         lastSyncAt = nowIso,
                         lastSyncStatus = if (res.pendingQueuedOnPc) "QR synced (PC app running)" else "QR Wi-Fi synced",
@@ -729,7 +790,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 render()
             } catch (e: Exception) {
                 ActivityLog.write("ERROR", "QR wireless sync failed (${qr.urls.joinToString()}): ${e.message}")
-                syncMeta = dataStore.saveSyncMeta(
+                keepSyncMeta(
                     syncMeta.copy(
                         lastSyncStatus = "QR sync failed",
                         lastSyncDetails = e.message ?: "Connection failed"
@@ -742,9 +803,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         infoDialogTitle = "Could Not Reach Sync Partner",
                         infoDialogMessage = buildString {
                             append("Make sure PC and phone are on the same Wi-Fi.\n\n")
-                            append("If syncing with PC (SkinClubSync.exe):\n")
-                            append("1. Click 'Allow Wi-Fi Firewall' on PC once, OR\n")
-                            append("2. Click 'Scan Wi-Fi for Phone' on PC so PC pulls directly from this phone.\n\n")
+                            append("If syncing with your PC, open SkinClub GW Finder there, go to the SYNC tab and:\n")
+                            append("1. Click 'Allow Firewall' once, OR\n")
+                            append("2. Click 'Find Phone on Wi-Fi' so the PC connects to this phone.\n\n")
                             append("Tried: ${qr.urls.joinToString(", ")}\n")
                             append("Details: ${e.message}")
                         }
@@ -761,19 +822,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private fun afterSync(sent: AppData, synced: AppData): AppData =
         if (appData === sent) synced else SyncMerger.merge(appData, synced, syncMeta.joinedEdits, emptyMap()).mergedData
 
+    // Called from the sync server's thread; the list itself is only changed on the main thread. The PC gets its
+    // answer after the list has been saved here.
     private suspend fun applyWirelessFromRemote(payload: WirelessApplyPayload): WirelessExportSnapshot = syncMutex.withLock {
+        withContext(Dispatchers.Main) { applyOnMain(payload) }
+    }
+
+    private suspend fun applyOnMain(payload: WirelessApplyPayload): WirelessExportSnapshot {
         val pcLimit = payload.pcHistoryLimit
         if (pcLimit != null && pcLimit > settings.historyLimit) {
             settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
         }
         val merged = SyncMerger.merge(appData, payload.pcData, syncMeta.joinedEdits, payload.pcEdits)
-        appData = dataStore.save(merged.mergedData, settings)
+        val saved = keepList(merged.mergedData)
         val nowIso = DateUtils.nowUtcIso()
         val detail = buildString {
             append("+${merged.addedFromRemote} new, ${merged.updatedCount} updated, ${merged.mergedData.quizzes.size} quizzes.")
             if (payload.message.isNotBlank()) append(" ${payload.message}")
         }
-        syncMeta = dataStore.saveSyncMeta(
+        keepSyncMeta(
             syncMeta.copy(
                 lastSyncAt = nowIso,
                 lastSyncStatus = if (payload.pendingQueuedOnPc) "Synced wirelessly (PC app running)" else "Synced wirelessly",
@@ -783,19 +850,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         syncRequestedFlag = false
         lastPcPingMs = System.currentTimeMillis()
         ActivityLog.write("SYNC", "Wireless sync applied: $detail")
-        withContext(Dispatchers.Main) {
-            _uiState.update {
-                it.copy(
-                    syncing = false,
-                    wirelessPcSeen = true,
-                    statusText = "Wireless sync complete",
-                    statusTone = StatusTone.SUCCESS
-                )
-            }
-            showToast("SYNCED WIRELESSLY")
-            render()
+        _uiState.update {
+            it.copy(
+                syncing = false,
+                wirelessPcSeen = true,
+                statusText = "Wireless sync complete",
+                statusTone = StatusTone.SUCCESS
+            )
         }
-        return@withLock currentWirelessSnapshot()
+        showToast("SYNCED WIRELESSLY")
+        render()
+        saved.join()
+        return currentWirelessSnapshot()
     }
 
     private fun computeDataRevision(): String {
@@ -856,13 +922,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (pcLimit != null && pcLimit > settings.historyLimit) {
                     settings = dataStore.saveSettings(settings.copy(historyLimit = pcLimit))
                 }
-                appData = dataStore.save(afterSync(sent, res.mergedData), settings)
+                keepList(afterSync(sent, res.mergedData))
                 val nowIso = DateUtils.nowUtcIso()
                 val detail = buildString {
                     append("+${res.addedFromPc} new, ${res.updatedItems} updated, ${res.quizzesCount} quizzes.")
                     if (res.message.isNotBlank()) append(" ${res.message}")
                 }
-                syncMeta = dataStore.saveSyncMeta(
+                keepSyncMeta(
                     syncMeta.copy(
                         lastSyncAt = nowIso,
                         lastSyncStatus = if (res.pendingQueuedOnPc) "Synced PC -> Phone (PC app running)" else "Synced cleanly",
@@ -886,9 +952,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val hint = if (isLocalUsb) {
                     "Could not reach $targetUrl.\n\nTo sync wirelessly without USB, open SYNC and tap 'Scan QR Code to Sync'."
                 } else {
-                    "Could not reach $targetUrl.\n\nCheck Wi-Fi and click 'Allow Wi-Fi Firewall' in SkinClubSync.exe on your PC.\n(${e.message})"
+                    "Could not reach $targetUrl.\n\nCheck Wi-Fi, then click 'Allow Firewall' in the SYNC tab of SkinClub GW Finder on your PC.\n(${e.message})"
                 }
-                syncMeta = dataStore.saveSyncMeta(
+                keepSyncMeta(
                     syncMeta.copy(
                         lastSyncStatus = "Sync failed",
                         lastSyncDetails = e.message ?: "Connection failed"
@@ -910,16 +976,38 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun importJsonAndMerge(jsonText: String) {
+    fun exportList(uri: Uri) {
         viewModelScope.launch {
             try {
-                val imported = withContext(Dispatchers.Default) {
-                    JsonCodec.decodeAppData(jsonText)
+                val json = dataStore.exportJson(appData)
+                withContext(Dispatchers.IO) {
+                    // "wt": a file that is replaced must not keep the end of its old, longer text.
+                    val out = getApplication<Application>().contentResolver.openOutputStream(uri, "wt")
+                        ?: throw IOException("the file could not be opened")
+                    out.use { it.write(json.toByteArray(Charsets.UTF_8)) }
                 }
+                ActivityLog.write("APP", "Giveaway list exported: ${appData.items.size} giveaways, ${appData.quizzes.size} quizzes")
+                showToast("GIVEAWAY LIST EXPORTED")
+            } catch (e: Exception) {
+                ActivityLog.write("ERROR", "Giveaway list export failed: ${e.message}")
+                showInfo("Export failed", "The giveaway list could not be written to that file (${e.message}). Try another folder.")
+            }
+        }
+    }
+
+    fun importList(uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val imported = withContext(Dispatchers.IO) {
+                    val input = getApplication<Application>().contentResolver.openInputStream(uri)
+                        ?: throw IOException("the file could not be opened")
+                    JsonCodec.decodeAppData(input.use { it.readBytes() }.toString(Charsets.UTF_8))
+                }
+                if (imported.items.isEmpty() && imported.quizzes.isEmpty()) throw IOException("no giveaways in it")
                 val merged = SyncMerger.merge(appData, imported, syncMeta.joinedEdits, emptyMap())
-                appData = dataStore.save(merged.mergedData, settings)
+                keepList(merged.mergedData)
                 val nowIso = DateUtils.nowUtcIso()
-                syncMeta = dataStore.saveSyncMeta(
+                keepSyncMeta(
                     syncMeta.copy(
                         lastSyncAt = nowIso,
                         lastSyncStatus = "Imported giveaway list",
@@ -939,8 +1027,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             }
         }
     }
-
-    fun exportDataJson(): String = dataStore.exportJson(appData)
 
     private fun setScanning(value: Boolean, message: String, tone: StatusTone = if (value) StatusTone.WARNING else StatusTone.NORMAL) {
         ActivityLog.write("APP", if (value) message else "Operation finished")
@@ -963,70 +1049,47 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    // While the app is open: the daily Refresh once its time has passed, also when it was missed with the app
+    // closed, and a Deep Search now and then only if that is turned on in Settings.
     private fun startAutoTimer() {
         autoLoopJob?.cancel()
         autoLoopJob = viewModelScope.launch {
+            var lastTry: Instant? = null
             while (isActive) {
-                delay(settings.refreshMinutes * 60_000L)
-                if (!_uiState.value.scanning) {
-                    val now = Instant.now()
-                    if (ScannerEngine.autoDeepSearchDue(appData.lastDeepScan, lastAutoDeepAttemptUtc, settings.autoDeepSearchMinutes, now)) {
-                        lastAutoDeepAttemptUtc = now
-                        deepSearch(manual = false)
-                    } else {
-                        refresh(manual = false)
-                    }
+                val now = Instant.now()
+                if (!_uiState.value.scanning && refreshDue() && lastTry.let { it == null || now.isAfter(it.plusSeconds(15 * 60L)) }) {
+                    lastTry = now
+                    refresh(manual = false)
+                }
+                delay(60_000L)
+                if (!_uiState.value.scanning && ScannerEngine.autoDeepSearchDue(appData.lastDeepScan, lastAutoDeepAttemptUtc, settings.autoDeepSearchMinutes, Instant.now())) {
+                    lastAutoDeepAttemptUtc = Instant.now()
+                    deepSearch(manual = false)
                 }
             }
         }
     }
 
-    private fun activeKeys(): Set<String> =
-        appData.items.filter { !it.joined && it.status.equals("active", ignoreCase = true) && it.url.isNotBlank() }
-            .map { it.url }
-            .toHashSet()
+    private fun refreshDue() = DailyRefresh.due(appData.lastScan, settings.dailyRefresh, ZonedDateTime.now())
 
-    private fun wonKeys(): Set<String> =
-        appData.items.filter { !it.wonPrize.isNullOrEmpty() && it.url.isNotBlank() }.map { it.url }.toHashSet()
-
-    // A new win is always announced, whoever started the check.
-    private fun notifyWins(before: Set<String>) {
-        if (!settings.notifications) return
-        val wins = appData.items.filter { !it.wonPrize.isNullOrEmpty() && it.url.isNotBlank() && !before.contains(it.url) }
-        if (wins.isEmpty()) return
-        val title = if (wins.size == 1) "You won a prize!" else "You won ${wins.size} prizes!"
-        val body = if (wins.size == 1) "${wins[0].wonPrize} · ${wins[0].creator}"
-                   else wins.take(3).joinToString(", ") { it.creator } + if (wins.size > 3) " and more" else ""
-        NotificationHelper.showAlert(getApplication<Application>(), 1003, title, body)
+    // The daily Refresh while the app is open, or kept by Android with its timer asleep: the list is in memory
+    // here, so it is refreshed here. False = it could not be done and should be tried again.
+    private suspend fun refreshFromBackground(): Boolean {
+        while (!initialLoadCompleted) delay(200)
+        _uiState.first { !it.scanning }
+        if (!refreshDue()) return true
+        refresh(manual = false)
+        _uiState.first { !it.scanning }
+        return !refreshDue()
     }
 
-    private fun notifyChanges(before: Set<String>) {
-        if (!settings.notifications) return
-        val ctx = getApplication<Application>()
-        val fresh = appData.items.filter {
-            !it.joined && it.status.equals("active", ignoreCase = true) && it.url.isNotBlank() && !before.contains(it.url)
-        }
-        if (fresh.isNotEmpty()) {
-            val names = fresh.take(4).joinToString(", ") { it.creator }
-            val title = if (fresh.size == 1) "New giveaway" else "${fresh.size} new giveaways"
-            val body = names + if (fresh.size > 4) " and more" else ""
-            NotificationHelper.showAlert(ctx, 1001, title, body)
-            return
-        }
-        val today = LocalDate.now()
-        val ending = appData.items.filter {
-            !it.joined && it.status.equals("active", ignoreCase = true) &&
-                it.url.isNotBlank() &&
-                DateUtils.parseLocalDate(it.deadline) == today &&
-                !endingNotified.contains(it.url)
-        }
-        if (ending.isNotEmpty()) {
-            ending.forEach { endingNotified.add(it.url) }
-            val title = if (ending.size == 1) "Giveaway ends today" else "${ending.size} giveaways end today"
-            val body = ending.take(4).joinToString(", ") { it.creator }
-            NotificationHelper.showAlert(ctx, 1002, title, body)
-        }
-    }
+    private fun activeKeys(): Set<String> = Alerts.activeKeys(appData)
+
+    private fun wonKeys(): Set<String> = Alerts.wonKeys(appData)
+
+    private fun notifyWins(before: Set<String>) = Alerts.showWins(getApplication<Application>(), settings, appData, before)
+
+    private fun notifyChanges(before: Set<String>) = Alerts.showChanges(getApplication<Application>(), settings, appData, before)
 
     private fun showToast(text: String) {
         toastClearJob?.cancel()
@@ -1311,6 +1374,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         wirelessWaitJob?.cancel()
         autoLoopJob?.cancel()
         progressJob?.cancel()
+        BackgroundChecks.appClosing(backgroundCheck)
+        // Saves already on their way come first: only then may a background check read the list.
+        saveScope.launch { storeMutex.withLock { BackgroundChecks.guard.appClosed() } }
         super.onCleared()
     }
 }

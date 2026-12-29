@@ -14,12 +14,13 @@ namespace SkinClubGiveawayDesktop
         private readonly NumericUpDown deepSearchMinutes = MakeNumber(0, 1440);
         private readonly CheckBox notifications = new CheckBox();
         private readonly CheckBox latestOnly = new CheckBox();
+        private readonly CheckBox startWithWindows = new CheckBox();
         private readonly TextField steamField = new TextField(false);
 
         public SettingsForm()
         {
             Text = "Settings";
-            ClientSize = new Size(560, 404);
+            ClientSize = new Size(560, 428);
             StartPosition = FormStartPosition.CenterParent;
             Font = new Font("Segoe UI", 9F);
             FormBorderStyle = FormBorderStyle.FixedDialog;
@@ -64,18 +65,26 @@ namespace SkinClubGiveawayDesktop
             latestOnly.BackColor = Color.Transparent;
             Controls.Add(latestOnly);
 
+            startWithWindows.Text = "Start with Windows, hidden in the tray, and keep checking in the background";
+            startWithWindows.Checked = s.StartWithWindows;
+            startWithWindows.AutoSize = true;
+            startWithWindows.Location = new Point(28, 254);
+            startWithWindows.ForeColor = Ui.Text;
+            startWithWindows.BackColor = Color.Transparent;
+            Controls.Add(startWithWindows);
+
             // Your Steam account, so ended giveaways' winners lists can be checked for your prizes.
-            Controls.Add(MakeLabel("YOUR STEAM PROFILE LINK (BEST) OR STEAM NAME, FOR THE WON TAB", 270));
-            steamField.SetBounds(28, 292, 504, 38);
+            Controls.Add(MakeLabel("YOUR STEAM PROFILE LINK (BEST) OR STEAM NAME, FOR THE WON TAB", 294));
+            steamField.SetBounds(28, 316, 504, 38);
             steamField.Placeholder = "Paste your steamcommunity.com profile link";
             steamField.Input.Text = s.SteamIdentity ?? "";
             Controls.Add(steamField);
 
             UiButton cancel = UiButton.Create("Cancel", UiButtonKind.Ghost, 96);
-            cancel.Location = new Point(28 + 504 - 96 - 12 - 96, 352);
+            cancel.Location = new Point(28 + 504 - 96 - 12 - 96, 376);
             cancel.DialogResult = DialogResult.Cancel;
             UiButton save = UiButton.Create("Save", UiButtonKind.Primary, 96);
-            save.Location = new Point(28 + 504 - 96, 352);
+            save.Location = new Point(28 + 504 - 96, 376);
             save.DialogResult = DialogResult.OK;
             Controls.Add(cancel);
             Controls.Add(save);
@@ -91,6 +100,7 @@ namespace SkinClubGiveawayDesktop
             s.AutoDeepSearchMinutes = (int)deepSearchMinutes.Value;
             s.Notifications = notifications.Checked;
             s.HistoryLatestOnly = latestOnly.Checked;
+            s.StartWithWindows = startWithWindows.Checked;
             s.SteamIdentity = steamField.Input.Text;
             s.Save();
         }

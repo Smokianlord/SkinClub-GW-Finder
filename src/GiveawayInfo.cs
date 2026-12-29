@@ -86,6 +86,14 @@ namespace SkinClubGiveawayDesktop
             return DateTime.MinValue;
         }
 
+        // The prize a win notification shows: the latest win's, as on top of the Won tab. Of several prizes won
+        // in one giveaway, the first.
+        public static string LatestPrize(IEnumerable<GiveawayItem> wins)
+        {
+            GiveawayItem latest = wins.OrderByDescending(Recency).ThenByDescending(delegate(GiveawayItem i) { return GiveawayDate(i.Url); }).First();
+            return latest.WonPrize.Split(';')[0].Trim();
+        }
+
         // The newest giveaway of each creator: highest dated slug, then most recently seen.
         public static List<GiveawayItem> LatestPerCreator(IEnumerable<GiveawayItem> items)
         {

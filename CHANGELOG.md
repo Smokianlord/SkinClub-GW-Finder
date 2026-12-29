@@ -1,5 +1,39 @@
 # Changelog
 
+## [2.6.0] - 2026-12-29
+
+### Saved data (Desktop and Android)
+- Fixed: a list damaged by a crash or power cut was replaced by the five starter giveaways, and the next save overwrote the good backup. The list is now restored from its backup, on the desktop also from the copies made before a sync, and a damaged file never replaces a backup.
+- Settings, profiles and sync state are backed up and restored the same way.
+- New text is written to the disk itself before it replaces the old file.
+- Desktop: a list locked by another program is waited for and never replaced.
+- Android: all changes are saved in the order they were made.
+
+### Deep Search (Desktop and Android)
+- Creator sites are probed for the 1st, 2nd and 3rd giveaway of a month. Links with the numbers 21 to 29, which never exist, are no longer tried.
+- The automatic Deep Search checks creator sites and Telegram. YouTube, partner socials and web search are added once a day. The Deep Search button always searches everything.
+- A search site that keeps refusing is skipped for the rest of that Deep Search.
+
+### Running in the background
+- Desktop: "Start with Windows" in Settings starts the app hidden in the tray when you sign in. It then checks on its usual schedule. Off by default.
+- Android: the app refreshes the saved giveaways by itself once a day, at 6 AM on the phone's clock. The time is set in Settings. A refresh that was missed is made when the app is opened.
+- Android: with "Do the daily Refresh also when the app is closed" in Settings, this also happens while the app is closed and the phone sleeps. It is the same light check as the Refresh button, never a Deep Search. Off by default.
+- Android: the refresh every 10 minutes is gone, and the automatic Deep Search while the app is open is off for new installs.
+
+### Won tab (Desktop and Android)
+- Fixed: a skin's condition ("Minimal Wear") was missing, because the redesigned winners table leaves it out. It is now read from the page's prize list. Wins already saved without it are completed by the next scan and are not announced again.
+- Desktop: in a wide window the spare room is shared by all columns instead of leaving a big gap after the links, and the copy buttons are next to the link and the skin name.
+- The "You won" notification shows the prize instead of the creator. With several new wins it shows the latest one.
+
+### Fixes
+- Joining or leaving a giveaway works while a scan is running (Desktop and Android).
+- Desktop: a failed automatic refresh is shown in the status bar instead of a pop-up.
+- Desktop: a white scroll bar no longer flashes below the table when opening Quizzes or Won in a small window, and the table's scroll bars are dark.
+- Desktop: the activity log is also saved in `logs\activity.log` next to the list (two files of about 1 MB at most).
+- Android: exporting or importing a list says whether it worked.
+- Android: a long scan no longer rebuilds the whole log text after every line.
+- Android: the sync help describes the buttons the desktop app has now.
+
 ## [2.5.7] - 2026-12-24
 
 ### Quizzes (Desktop and Android)

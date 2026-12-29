@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -19,9 +20,13 @@ namespace SkinClubGiveawayDesktop
         {
             string clean = (message ?? "").Replace('\r', ' ').Replace('\n', ' ');
             if (clean.Length > 500) clean = clean.Substring(0, 500);
+            DateTime now = DateTime.Now;
+            string entry = now.ToString("HH:mm:ss") + "  [" + category + "]  " + clean;
             lock (Gate)
             {
-                Lines.Enqueue(DateTime.Now.ToString("HH:mm:ss") + "  [" + category + "]  " + clean);
+                if (logFile != null && WorthKeeping(category, clean) && unsaved.Length < 4 * 1024 * 1024)
+                    unsaved.Append(now.ToString("yyyy-MM-dd ")).Append(entry).Append(Environment.NewLine);
+                Lines.Enqueue(entry);
                 while (Lines.Count > 2000) Lines.Dequeue();
                 version++;
             }
@@ -36,6 +41,55 @@ namespace SkinClubGiveawayDesktop
             }
         }
         public static void Clear() { lock (Gate) { Lines.Clear(); version++; } }
+
+        // ---- logs\activity.log next to data.json, so a problem can still be looked up after the app closed ----
+        // Only the app itself turns it on (Program.Main). Written every few seconds in the background; at most
+        // two files of about 1 MB (activity.log and activity.old.log).
+        private const long MaxFileBytes = 1024 * 1024;
+        private static readonly object FileGate = new object();
+        private static readonly StringBuilder unsaved = new StringBuilder();
+        private static string logFile;
+        private static Timer saveTimer;
+
+        public static void StartFile(string path)
+        {
+            lock (Gate) logFile = path;
+            saveTimer = new Timer(delegate { SaveFile(); }, null, 5000, 5000);
+        }
+
+        // The hundreds of probed links that turn out not to exist would only push the useful lines out.
+        private static bool WorthKeeping(string category, string message)
+        {
+            return category != "CHECK" && !(category == "RESULT" && message.EndsWith("unknown", StringComparison.Ordinal));
+        }
+
+        public static void SaveFile()
+        {
+            lock (FileGate)
+            {
+                string text, path;
+                lock (Gate)
+                {
+                    if (logFile == null || unsaved.Length == 0) return;
+                    path = logFile;
+                    text = unsaved.ToString();
+                    unsaved.Clear();
+                }
+                try
+                {
+                    Directory.CreateDirectory(Path.GetDirectoryName(path));
+                    FileInfo file = new FileInfo(path);
+                    if (file.Exists && file.Length > MaxFileBytes)
+                    {
+                        string older = Path.ChangeExtension(path, ".old.log");
+                        File.Delete(older);
+                        File.Move(path, older);
+                    }
+                    File.AppendAllText(path, text, Encoding.UTF8);
+                }
+                catch { /* the log must never disturb the app: these lines are still in the Logs tab */ }
+            }
+        }
     }
 
     public static class BrowserProcessManager

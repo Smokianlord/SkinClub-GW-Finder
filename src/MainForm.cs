@@ -105,13 +105,14 @@ namespace SkinClubGiveawayDesktop
         private readonly Color RowSelected = Color.FromArgb(232, 58, 30, 88);
         private readonly Color LinkColor = Color.FromArgb(255, 130, 222);
         private StatCard activeStat, endingStat, joinedStat, cheapestStat;
-        public MainForm()
-            : this(null, true)
+        public MainForm(bool startInTray)
+            : this(null, true, startInTray)
         {
         }
 
-        internal MainForm(AppData initialData, bool automaticRefresh)
+        internal MainForm(AppData initialData, bool automaticRefresh, bool startInTray = false)
         {
+            hiddenStart = startInTray;
             Text = Program.DisplayTitle;
             Width = 1320;
             Height = 800;
@@ -184,17 +185,14 @@ namespace SkinClubGiveawayDesktop
             filterTimer.Tick += delegate { filterTimer.Stop(); RenderView(false); };
             Render();
 
+            if (initialData == null && DataStore.RestoreNote != null)
+                Shown += delegate { MessageBox.Show(this, DataStore.RestoreNote + ".", "SkinClub GW Finder", MessageBoxButtons.OK, MessageBoxIcon.Information); };
+
             // Start-up only refreshes the saved giveaways (quick). The automatic Deep Search runs from the
             // timer, once its interval has passed.
             if (automaticRefresh)
             {
-                Shown += async delegate
-                {
-                    syncService.AbsorbPendingMobileSyncIfPresent();
-                    syncService.StartServer();
-                    if (syncPanel != null) syncPanel.RefreshState();
-                    await RefreshAsync(false);
-                };
+                Shown += async delegate { await StartWorkAsync(); };
             }
             autoTimer = new System.Windows.Forms.Timer();
             autoTimer.Interval = AppSettings.Current.RefreshMinutes * 60 * 1000;
@@ -204,6 +202,34 @@ namespace SkinClubGiveawayDesktop
                 autoTimer.Start();
                 BuildTray();
             }
+        }
+
+        private bool hiddenStart, workStarted;
+
+        // Started with Windows: the window stays hidden and only the tray icon shows. The window's handle is
+        // made all the same, because the timers, sync and "open" requests from a second start need it.
+        protected override void SetVisibleCore(bool value)
+        {
+            if (hiddenStart && value)
+            {
+                hiddenStart = false;
+                value = false;
+                CreateHandle();
+                // Right after sign-in the network is often not ready yet.
+                if (tray != null) BeginInvoke(new Action(async delegate { await Task.Delay(20000); if (!IsDisposed) await StartWorkAsync(); }));
+            }
+            base.SetVisibleCore(value);
+        }
+
+        // Sync and the first refresh, once: when the window opens, or shortly after a start in the tray.
+        private async Task StartWorkAsync()
+        {
+            if (workStarted) return;
+            workStarted = true;
+            syncService.AbsorbPendingMobileSyncIfPresent();
+            syncService.StartServer();
+            if (syncPanel != null) syncPanel.RefreshState();
+            await RefreshAsync(false);
         }
 
         // When the last automatic Deep Search was started, so a failing one is not retried every tick.
@@ -361,10 +387,7 @@ namespace SkinClubGiveawayDesktop
                 return !string.IsNullOrEmpty(i.WonPrize) && i.Url != null && !before.Contains(i.Url);
             }).ToList();
             if (wins.Count == 0) return;
-            string text = wins.Count == 1
-                ? wins[0].WonPrize + "  \u00b7  " + wins[0].Creator
-                : string.Join(", ", wins.Take(3).Select(delegate(GiveawayItem i) { return i.Creator; }).ToArray()) + (wins.Count > 3 ? " and more" : "");
-            tray.ShowBalloonTip(10000, wins.Count == 1 ? "You won a prize!" : "You won " + wins.Count + " prizes!", text, ToolTipIcon.Info);
+            tray.ShowBalloonTip(10000, wins.Count == 1 ? "You won a prize!" : "You won " + wins.Count + " prizes!", GiveawayInfo.LatestPrize(wins), ToolTipIcon.Info);
         }
 
         // Only automatic refreshes notify: after a manual action the user is already looking at the result.
@@ -403,6 +426,7 @@ namespace SkinClubGiveawayDesktop
                 if (form.ShowDialog(this) != DialogResult.OK) return;
                 form.Apply();
             }
+            Autostart.Apply(AppSettings.Current.StartWithWindows, Application.ExecutablePath);
             autoTimer.Interval = AppSettings.Current.RefreshMinutes * 60 * 1000;
             DataStore.Save(data);
             Render();
@@ -874,7 +898,8 @@ namespace SkinClubGiveawayDesktop
             grid.Columns.AddRange(new DataGridViewColumn[] { creator, link, prizePool, ticket, promo, minimumDeposit, deadline, joinedAction });
             grid.CellMouseClick += GridCellMouseClick;
             grid.CellPainting += GridCellPainting;
-            grid.Resize += delegate { FitWonPrizeColumn(); };
+            grid.Resize += delegate { FitWonColumns(grid.Width); };
+            ((BufferedGrid)grid).Narrowing = FitWonColumns;
             grid.Paint += GridPaintFullQuizPrize;
             grid.ColumnHeaderMouseClick += GridColumnHeaderMouseClick;
             grid.CellMouseMove += GridCellMouseMove;
@@ -1044,15 +1069,13 @@ namespace SkinClubGiveawayDesktop
             Render();
         }
 
-        private static Rectangle CopyButtonRect(Rectangle cellBounds)
+        // At the end of the cell. In the Won tab, whose columns are wide, right after the longest link or skin name.
+        private Rectangle CopyButtonRect(Rectangle cellBounds, string columnName)
         {
-            int size = 28;
-            return new Rectangle(cellBounds.Right - size - 12, cellBounds.Y + (cellBounds.Height - size) / 2, size, size);
-        }
-
-        private Rectangle InlineCopyButtonRect(int columnIndex, int rowIndex, Rectangle cellBounds)
-        {
-            return CopyButtonRect(cellBounds);
+            int size = 28, right = cellBounds.Right;
+            if (showingWon && columnName == "Link") right = Math.Min(right, cellBounds.X + wonLinkContent);
+            if (IsPrizeCopyCell(columnName)) right = Math.Min(right, cellBounds.X + wonPrizeContent);
+            return new Rectangle(right - size - 12, cellBounds.Y + (cellBounds.Height - size) / 2, size, size);
         }
 
         private void SetHover(int row, int column, bool onCopy)
@@ -1071,7 +1094,7 @@ namespace SkinClubGiveawayDesktop
             if (e.RowIndex < 0 || e.ColumnIndex < 0) { SetHover(-1, -1, false); grid.Cursor = Cursors.Default; return; }
             string name = grid.Columns[e.ColumnIndex].Name;
             Rectangle cell = grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
-            bool onCopy = (name == "Link" || name == "PromoCode" || IsPrizeCopyCell(name)) && CopyButtonRect(cell).Contains(cell.X + e.X, cell.Y + e.Y);
+            bool onCopy = (name == "Link" || name == "PromoCode" || IsPrizeCopyCell(name)) && CopyButtonRect(cell, name).Contains(cell.X + e.X, cell.Y + e.Y);
             SetHover(e.RowIndex, e.ColumnIndex, onCopy);
 
             GiveawayItem item = grid.Rows[e.RowIndex].Tag as GiveawayItem;
@@ -1227,7 +1250,7 @@ namespace SkinClubGiveawayDesktop
                             int lw = Math.Min(linkRect.Width, TextRenderer.MeasureText(ShortUrl(value), linkFont, new Size(1000, 40), TextFormatFlags.NoPadding).Width);
                             using (Pen under = new Pen(Color.FromArgb(180, Ui.Pink))) g.DrawLine(under, linkRect.X, cb.Y + cb.Height / 2 + 9, linkRect.X + lw, cb.Y + cb.Height / 2 + 9);
                         }
-                        DrawCopyIcon(g, CopyButtonRect(cb), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
+                        DrawCopyIcon(g, CopyButtonRect(cb, name), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
                         break;
                     }
                 case "Ticket":
@@ -1290,7 +1313,7 @@ namespace SkinClubGiveawayDesktop
                         }
                         TextRenderer.DrawText(g, value, codeFont, new Rectangle(pill.X + 11, pill.Y, pill.Width - 14, pill.Height),
                             ended ? fore : Color.FromArgb(170, 245, 255), Ui.Single);
-                        DrawCopyIcon(g, CopyButtonRect(cb), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
+                        DrawCopyIcon(g, CopyButtonRect(cb, name), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
                         break;
                     }
                 case "PrizePool":
@@ -1305,7 +1328,7 @@ namespace SkinClubGiveawayDesktop
                             prizeRect.Width = Math.Max(1, prizeRect.Width - 30);
                             TextRenderer.DrawText(g, value, FitFont(g, value, prizeRect.Width, cellBold, cellFont, cellFontSmall), prizeRect,
                                 Ui.Mix(WonColor, Color.White, 0.25), Ui.Single);
-                            DrawCopyIcon(g, CopyButtonRect(cb), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
+                            DrawCopyIcon(g, CopyButtonRect(cb, name), rowHot && hoverColumn == e.ColumnIndex && hoverOnCopy, rowHot);
                         }
                         else if (showingQuizzes) // a skin name, not an amount
                             TextRenderer.DrawText(g, value, FitFont(g, value, prizeRect.Width, cellFont, cellFontSmall), prizeRect, ended ? Ui.Muted : Ui.TextSoft, Ui.Single);
@@ -1412,11 +1435,8 @@ namespace SkinClubGiveawayDesktop
 
             if (columnName == "JoinedAction")
             {
-                // Deep Search/Refresh runs against a snapshot so browsing and copying
-                // remain fully usable. Avoid changing Joined state mid-scan because a
-                // completed snapshot would otherwise overwrite that edit.
-                if (scanning) return;
-
+                // Works while a scan runs too: a scan reads a copy of the list, and its results are
+                // merged back without touching Joined (Scanner.ApplyScanResults).
                 if (showingJoined)
                 {
                     item.Joined = false;
@@ -1458,7 +1478,7 @@ namespace SkinClubGiveawayDesktop
             if (columnName == "Link" || columnName == "PromoCode")
             {
                 Rectangle cellBounds = grid.GetCellDisplayRectangle(e.ColumnIndex, e.RowIndex, false);
-                Rectangle copyRect = InlineCopyButtonRect(e.ColumnIndex, e.RowIndex, cellBounds);
+                Rectangle copyRect = CopyButtonRect(cellBounds, columnName);
                 Point clickPoint = new Point(cellBounds.X + e.X, cellBounds.Y + e.Y);
                 // A promocode is copied by clicking anywhere in its cell; a link is
                 // opened by clicking it and copied with the icon.
@@ -1864,12 +1884,21 @@ namespace SkinClubGiveawayDesktop
             if (grid.Columns["PromoCode"].Visible == !(quiz || won) && grid.Columns["Creator"].HeaderText == (quiz ? "QUIZ" : "CREATOR") &&
                 grid.Columns["PrizePool"].HeaderText == prizeHeader &&
                 grid.Columns["JoinedAction"].Visible == !(quiz || won || showingHistory)) return;
+            // Columns this tab does not use go first: widening the others before that made the table too wide
+            // for a small window for a moment, and its bottom scroll bar flashed.
+            if (quiz || won)
+            {
+                grid.Columns["PromoCode"].Visible = false;
+                grid.Columns["MinimumDeposit"].Visible = false;
+                grid.Columns["JoinedAction"].Visible = false;
+            }
             grid.Columns["Creator"].HeaderText = quiz ? "QUIZ" : "CREATOR";
             grid.Columns["Creator"].Width = quiz ? 350 : 180;
             grid.Columns["PrizePool"].HeaderText = prizeHeader;
             grid.Columns["PrizePool"].Width = quiz ? 300 : won ? 420 : 116;
             grid.Columns["Ticket"].HeaderText = quiz ? "PEOPLE" : "TICKETS";
             grid.Columns["Ticket"].Width = quiz ? 110 : 128;
+            grid.Columns["Deadline"].Width = 128; // the Won tab widens it
             grid.Columns["PromoCode"].Visible = !(quiz || won);
             grid.Columns["MinimumDeposit"].Visible = !(quiz || won);
             // No join button on giveaways that are already over: History lists only those (Won too).
@@ -2087,7 +2116,7 @@ namespace SkinClubGiveawayDesktop
             grid.SuspendLayout();
             grid.Rows.Clear();
             if (built.Count > 0) grid.Rows.AddRange(built.ToArray());
-            FitWonPrizeColumn();
+            FitWonColumns(grid.Width);
             UpdateSortGlyph();
             if (selectedUrl != null)
             {
@@ -2152,27 +2181,39 @@ namespace SkinClubGiveawayDesktop
         }
 
         // Won tab: the prize column is as wide as the longest skin name (full size, trophy and copy
-        // button included), so names are not cut off. It only gives way when the window is too narrow,
-        // keeping the other columns usable; then the name drops to a smaller font before any "...".
-        private void FitWonPrizeColumn()
+        // button included), so names are not cut off. In a wide window the room left over is shared by all
+        // columns, instead of leaving one big gap after the links. The prize only gives way when the window
+        // is too narrow, keeping the other columns usable; then the name drops to a smaller font before any "...".
+        private int wonLinkContent = 240, wonPrizeContent = 420;
+
+        private void FitWonColumns(int tableWidth)
         {
             if (!showingWon || grid.Columns.Count == 0) return;
-            DataGridViewColumn prize = grid.Columns["PrizePool"];
-            int longest = 0;
+            const TextFormatFlags plain = TextFormatFlags.NoPadding | TextFormatFlags.SingleLine;
+            int longestSkin = 0, longestLink = 0;
             foreach (DataGridViewRow row in grid.Rows)
             {
                 GiveawayItem item = row.Tag as GiveawayItem;
                 if (item == null || string.IsNullOrWhiteSpace(item.WonPrize)) continue;
-                longest = Math.Max(longest, TextRenderer.MeasureText(item.WonPrize, cellBold, new Size(4000, 60), TextFormatFlags.NoPadding | TextFormatFlags.SingleLine).Width);
+                longestSkin = Math.Max(longestSkin, TextRenderer.MeasureText(item.WonPrize, cellBold, new Size(4000, 60), plain).Width);
+                longestLink = Math.Max(longestLink, TextRenderer.MeasureText(ShortUrl(item.Url), cellFont, new Size(4000, 60), plain).Width);
             }
             // 16 + 16 cell padding, 28 for the trophy, 30 for the copy button, a little air.
-            int wanted = Math.Max(300, longest + 16 * 2 + 28 + 30 + 8);
-            int others = 0;
-            foreach (DataGridViewColumn c in grid.Columns)
-                if (c.Visible && c != prize) others += c.AutoSizeMode == DataGridViewAutoSizeColumnMode.Fill ? c.MinimumWidth : c.Width;
-            int room = grid.ClientSize.Width - SystemInformation.VerticalScrollBarWidth - others - 2;
-            int width = Math.Max(240, Math.Min(wanted, room));
-            if (prize.Width != width) prize.Width = width;
+            wonLinkContent = longestLink + 16 * 2 + 30 + 8;
+            wonPrizeContent = longestSkin + 16 * 2 + 28 + 30 + 8;
+            const int creator = 180, ticket = 128, deadline = 128;
+            int linkWanted = Math.Max(200, wonLinkContent), prizeWanted = Math.Max(300, wonPrizeContent);
+            int room = tableWidth - (grid.Width - grid.ClientSize.Width) - SystemInformation.VerticalScrollBarWidth - 2 - creator - ticket - deadline;
+            int spare = Math.Max(0, room - linkWanted - prizeWanted);
+            int prize = Math.Max(240, Math.Min(prizeWanted, room - grid.Columns["Link"].MinimumWidth)) + spare * 24 / 100;
+            // The link column fills whatever is left. Narrower columns first, so the table never gets too wide on the way.
+            KeyValuePair<string, int>[] widths =
+            {
+                new KeyValuePair<string, int>("Creator", creator + spare * 16 / 100), new KeyValuePair<string, int>("PrizePool", prize),
+                new KeyValuePair<string, int>("Ticket", ticket + spare * 20 / 100), new KeyValuePair<string, int>("Deadline", deadline + spare * 20 / 100)
+            };
+            foreach (KeyValuePair<string, int> w in widths.OrderBy(delegate(KeyValuePair<string, int> w) { return w.Value - grid.Columns[w.Key].Width; }))
+                if (grid.Columns[w.Key].Width != w.Value) grid.Columns[w.Key].Width = w.Value;
         }
 
         private void UpdateLogs()
@@ -2234,6 +2275,7 @@ namespace SkinClubGiveawayDesktop
             if (source == null) return clone;
             clone.LastScan = source.LastScan;
             clone.LastDeepScan = source.LastDeepScan;
+            clone.LastWebSearch = source.LastWebSearch;
             if (source.ArchivedHosts != null) clone.ArchivedHosts.AddRange(source.ArchivedHosts);
             if (source.Items != null)
             {
@@ -2293,6 +2335,7 @@ namespace SkinClubGiveawayDesktop
         private async Task RefreshAsync(bool manual)
         {
             if (scanning) return;
+            bool failedQuietly = false;
             SetScanning(true, manual ? "Checking tickets and deadlines..." : "Refreshing live status...");
             try
             {
@@ -2321,9 +2364,16 @@ namespace SkinClubGiveawayDesktop
             catch (Exception ex)
             {
                 ActivityLog.Write("ERROR", "Refresh failed: " + ex.Message);
-                if (!IsDisposed && !Disposing) MessageBox.Show(this, ex.Message, "Refresh failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                // Nobody asked for an automatic refresh, so its failure is a line in the status bar, not a pop-up.
+                failedQuietly = !manual;
+                if (manual && !IsDisposed && !Disposing) MessageBox.Show(this, ex.Message, "Refresh failed", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { Scanner.QuickRefresh = false; SetScanning(false, ""); ReleaseScanMemory(); }
+            if (failedQuietly && !IsDisposed && !Disposing)
+            {
+                scanStatus.Text = "Automatic refresh failed; trying again in " + AppSettings.Current.RefreshMinutes + " min (see Logs)";
+                scanStatus.ForeColor = Warning;
+            }
         }
 
         // Hand the memory used by downloaded pages back to Windows once a scan is over.
@@ -2350,10 +2400,11 @@ namespace SkinClubGiveawayDesktop
                 HashSet<string> wonBefore = WonKeys();
                 bool firstScan = string.IsNullOrEmpty(data.LastScan);
                 Scanner.RecheckDeadlines = manual;
+                bool webSearch = manual || Scanner.WebSearchDue(data.LastWebSearch, DateTime.UtcNow);
                 AppData scanData = CloneDataForScan(data);
                 AppData scanned = await Task.Run(async delegate
                 {
-                    return await Scanner.DeepScanAsync(scanData);
+                    return await Scanner.DeepScanAsync(scanData, webSearch);
                 });
                 if (IsDisposed || Disposing) return;
                 // Keep what was changed while the scan ran (a Join click, an added link).

@@ -27,49 +27,27 @@ namespace SkinClubGiveawayDesktop
             return "https://" + host + "/" + slug + "/";
         }
 
-        private static IEnumerable<string> RecentDateSlugs(int daysBack)
-        {
-            DateTime today = DateTime.Now.Date;
-            for (int offset = 0; offset <= daysBack; offset++)
-            {
-                DateTime d = today.AddDays(-offset);
-                yield return string.Format("{0:00}{1:00}{2:00}", d.Day, d.Month, d.Year % 100);
-            }
-        }
-
+        // The dated links each creator site is probed for. The first two digits are the giveaway's number in
+        // that month, not a day: every giveaway found so far (276 on 108 sites) is number 01, 02 or 03. Next
+        // month is included because a page can go up a few days early; two months back are kept for late finds.
         private static List<string> FastProbeSlugs()
         {
-            // Brute-forcing every creator x every day for two months produced
-            // thousands of HTTP requests and could make Deep Search take several
-            // minutes. Social/YouTube discovery is the primary discovery path;
-            // these probes are only a safety net. Keep the recent week plus the
-            // 1st/2nd of the current and previous two months (the common campaign
-            // slugs, including older examples such as 010826 and 020826).
-            HashSet<string> slugs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-            foreach (string slug in RecentDateSlugs(8)) slugs.Add(slug);
-
-            // Creator giveaways are dated the 1st or 2nd of a month (011026, 021026, 011126, ...).
-            // Next month is included too: a giveaway page can go up a few days before its date.
+            List<string> slugs = new List<string>();
             DateTime today = DateTime.Now.Date;
             for (int monthOffset = -1; monthOffset <= 2; monthOffset++)
             {
-                DateTime month = new DateTime(today.AddMonths(-monthOffset).Year, today.AddMonths(-monthOffset).Month, 1);
-                for (int day = 1; day <= 2; day++)
-                {
-                    DateTime d = new DateTime(month.Year, month.Month, day);
-                    slugs.Add(string.Format("{0:00}{1:00}{2:00}", d.Day, d.Month, d.Year % 100));
-                }
+                DateTime month = today.AddMonths(-monthOffset);
+                for (int number = 1; number <= 3; number++)
+                    slugs.Add(string.Format("{0:00}{1:00}{2:00}", number, month.Month, month.Year % 100));
             }
-            return slugs.ToList();
+            return slugs;
         }
 
         // The old-giveaway search (History tab, "Find old giveaways") goes back to this month: two
         // years before the day it was set (11 December 2026). It is a fixed date, not a moving window.
         internal static readonly DateTime ArchiveStart = new DateTime(2024, 12, 1);
 
-        // Creator giveaways are dated the 1st, 2nd or 3rd of a month (every page found on the known
-        // sites over the past years is). These are those dates from this month back to ArchiveStart,
-        // newest first.
+        // The same three numbers for each month from this one back to ArchiveStart, newest first.
         internal static List<string> ArchiveSlugs()
         {
             List<string> slugs = new List<string>();
@@ -138,8 +116,33 @@ namespace SkinClubGiveawayDesktop
         // Pages that still could not be reached after every retry in the last Deep Search.
         public static int LastUnreachable { get; private set; }
 
+        // A search site that keeps refusing is left alone for the rest of the Deep Search: more requests only
+        // make the block last longer. Host -> failed requests in a row.
+        private const int GiveUpAfter = 5;
+        private static readonly Dictionary<string, int> sourceTrouble = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        private static bool SourceGivenUp(string host)
+        {
+            int failed;
+            lock (sourceTrouble) return sourceTrouble.TryGetValue(host, out failed) && failed >= GiveUpAfter;
+        }
+
+        private static void NoteSourceAnswer(string host, bool ok)
+        {
+            lock (sourceTrouble)
+            {
+                int failed;
+                sourceTrouble.TryGetValue(host, out failed);
+                if (failed >= GiveUpAfter) return; // requests already on their way do not reopen it
+                sourceTrouble[host] = ok ? 0 : ++failed;
+                if (failed != GiveUpAfter || ok) return;
+            }
+            ActivityLog.Write("WARN", host + " keeps refusing; skipping it for the rest of this Deep Search");
+        }
+
         private static async Task<string> GetStringSafeAsync(string url)
         {
+            if (SourceGivenUp(new Uri(url).Host)) return "";
             try { return await GetStringCoreAsync(url); }
             finally { Interlocked.Increment(ref sourcesRead); }
         }
@@ -147,9 +150,11 @@ namespace SkinClubGiveawayDesktop
         private static async Task<string> GetStringCoreAsync(string url)
         {
             ActivityLog.Write("SOURCE", "Fetching " + url);
+            string host = new Uri(url).Host;
             try
             {
                 PageFetch fetched = await FetchPageAsync(url, MaxDiscoveryBytes, false);
+                NoteSourceAnswer(host, fetched.Status != 403 && fetched.Status != 429 && fetched.Status < 500);
                 if (fetched.Status < 200 || fetched.Status > 299)
                 {
                     ActivityLog.Write("ERROR", "HTTP " + fetched.Status + " fetching " + url);
@@ -162,6 +167,7 @@ namespace SkinClubGiveawayDesktop
             }
             catch (Exception ex)
             {
+                NoteSourceAnswer(host, false);
                 Interlocked.Increment(ref discoveryFailures);
                 ActivityLog.Write("ERROR", "Source failed after retries: " + url + " — " + ex.Message);
                 return "";
@@ -363,14 +369,31 @@ namespace SkinClubGiveawayDesktop
             return found;
         }
 
-        public static async Task<AppData> DeepScanAsync(AppData data)
+        // YouTube and web search bring in very few giveaways (5 of the first 276) for hundreds of large pages,
+        // so the automatic Deep Search includes them once a day. The Deep Search button always does.
+        internal static readonly TimeSpan WebSearchEvery = TimeSpan.FromHours(24);
+
+        public static bool WebSearchDue(string lastWebSearch, DateTime nowUtc)
+        {
+            DateTime last;
+            if (!DateTime.TryParse(lastWebSearch, System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AdjustToUniversal | System.Globalization.DateTimeStyles.AssumeUniversal, out last)) return true;
+            // A time in the future means the PC's clock was changed.
+            return nowUtc - last >= WebSearchEvery || last - nowUtc > TimeSpan.FromMinutes(10);
+        }
+
+        // webSearch: also read YouTube, partner socials and web search, not only the creator sites and Telegram.
+        // The result is only returned; the window merges it into the live list and saves that, so a giveaway
+        // joined while the scan ran is never written over.
+        public static async Task<AppData> DeepScanAsync(AppData data, bool webSearch = true)
         {
             await ScanLock.WaitAsync();
             try
             {
                 phase = "Deep Search: reading sources and checking pages";
                 Volatile.Write(ref sourcesRead, 0);
-                ActivityLog.Write("SCAN", "Deep Search started: Telegram, YouTube, partner socials and web search");
+                ActivityLog.Write("SCAN", "Deep Search started: creator sites and Telegram" + (webSearch ? ", YouTube, partner socials and web search" : " (YouTube and web search run once a day)"));
+                lock (sourceTrouble) sourceTrouble.Clear();
                 HashSet<string> known = new HashSet<string>(data.Items.Select(delegate(GiveawayItem x) { return GiveawayKey(x.Url); }), StringComparer.OrdinalIgnoreCase);
                 KnownItems = IndexKnown(data);
                 ResetChecks(0);
@@ -405,9 +428,10 @@ namespace SkinClubGiveawayDesktop
                     saved.Add(new Candidate(i.Creator, i.Url, string.IsNullOrWhiteSpace(i.Source) ? "saved" : i.Source));
 
                 Task<List<Candidate>> telegram = DiscoverTelegramAsync();
-                Task<List<Candidate>> youtube = DiscoverYoutubeAsync();
-                Task<List<Candidate>> partnerSocials = DiscoverPartnerSocialsAsync();
-                Task<List<Candidate>> web = DiscoverWebAsync();
+                Task<List<Candidate>> none = Task.FromResult(new List<Candidate>());
+                Task<List<Candidate>> youtube = webSearch ? DiscoverYoutubeAsync() : none;
+                Task<List<Candidate>> partnerSocials = webSearch ? DiscoverPartnerSocialsAsync() : none;
+                Task<List<Candidate>> web = webSearch ? DiscoverWebAsync() : none;
 
                 // Deep Search only looks for new giveaways. Old ones (back to ArchiveStart) are found once
                 // per site by the History tab's "Find old giveaways" (FindOldGiveawaysAsync).
@@ -449,7 +473,7 @@ namespace SkinClubGiveawayDesktop
                 await CheckWinsAsync(data);
                 data.LastScan = DateTime.UtcNow.ToString("o");
                 data.LastDeepScan = data.LastScan;
-                DataStore.Save(data);
+                if (webSearch) data.LastWebSearch = data.LastScan;
                 ActivityLog.Write("SCAN", "Deep Search complete; " + useful.Count + " useful results saved");
                 return data;
             }
@@ -539,7 +563,6 @@ namespace SkinClubGiveawayDesktop
                 MergeItems(data, found);
                 phase = "Finding old giveaways: reading winners lists";
                 await CheckWinsAsync(data);
-                DataStore.Save(data);
                 ActivityLog.Write("SCAN", "Old-giveaway search complete; " + found.Count + " giveaway page" + (found.Count == 1 ? "" : "s") + " found");
                 return data;
             }

@@ -70,6 +70,8 @@ object SyncMerger {
                 quizzes = mergedQuizzes,
                 lastScan = lastScan,
                 lastDeepScan = lastDeepScan,
+                // The once-a-day web search counts for both devices: sync brings over what it found.
+                lastWebSearch = newerIso(local.lastWebSearch, remote.lastWebSearch),
                 // Sites already searched for old giveaways: done on either device means done; never dropped.
                 archivedHosts = (local.archivedHosts + remote.archivedHosts).distinctBy { it.lowercase(java.util.Locale.ROOT) }
             ),

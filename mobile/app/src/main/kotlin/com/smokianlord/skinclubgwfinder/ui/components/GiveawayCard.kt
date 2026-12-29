@@ -66,7 +66,6 @@ fun GiveawayCard(
     isQuizView: Boolean,
     isJoinedView: Boolean,
     isHistoryView: Boolean,
-    scanning: Boolean,
     onOpenUrl: (String) -> Unit,
     onCopyUrl: (String) -> Unit,
     onCopyPromo: (String) -> Unit,
@@ -142,14 +141,14 @@ fun GiveawayCard(
                 Spacer(modifier = Modifier.width(8.dp))
                 val removeIcon = isJoinedView || item.joined
                 val actionTone = if (removeIcon) ScColors.Danger else ScColors.Lime
-                val btnBg = remember(actionTone, scanning) {
-                    ScColors.mix(ScColors.Surface, actionTone, if (scanning) 0.08f else 0.20f)
+                val btnBg = remember(actionTone) {
+                    ScColors.mix(ScColors.Surface, actionTone, 0.20f)
                 }
-                val btnBorder = remember(actionTone, scanning) {
-                    ScColors.mix(ScColors.Surface2, actionTone, if (scanning) 0.25f else 0.65f)
+                val btnBorder = remember(actionTone) {
+                    ScColors.mix(ScColors.Surface2, actionTone, 0.65f)
                 }
-                val strokeColor = remember(actionTone, scanning) {
-                    if (scanning) ScColors.Muted else ScColors.mix(actionTone, Color.White, 0.25f)
+                val strokeColor = remember(actionTone) {
+                    ScColors.mix(actionTone, Color.White, 0.25f)
                 }
                 Box(
                     modifier = Modifier
@@ -157,7 +156,7 @@ fun GiveawayCard(
                         .clip(tileShape)
                         .background(btnBg)
                         .border(1.2.dp, btnBorder, tileShape)
-                        .clickable(enabled = !scanning) { onToggleJoin(item) },
+                        .clickable { onToggleJoin(item) },
                     contentAlignment = Alignment.Center
                 ) {
                     Canvas(modifier = Modifier.size(12.dp)) {

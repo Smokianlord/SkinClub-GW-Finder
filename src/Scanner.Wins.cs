@@ -43,6 +43,10 @@ namespace SkinClubGiveawayDesktop
         private static readonly Regex CellTextRegex = new Regex(@"<div\b[^>]*\bclub-text-14[^>]*>(.*?)</div>",
             RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
         private static readonly Regex TagRegex = new Regex(@"<[^>]+>", RegexOptions.Compiled);
+        // A skin in the page's prize list: type, name and, when given, its condition ("Minimal Wear").
+        private static readonly Regex PrizeCardRegex = new Regex(@"<p\b[^>]*\bclub-h4-title\b[^>]*>(.{0,400}?)</p>\s*<h3\b[^>]*\bclub-h4-title\b[^>]*>(.{0,400}?)</h3>\s*(?:<p\b[^>]*\bclub-text-16-caps[^>]*>(.{0,200}?)</p>)?",
+            RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+        private static readonly Regex ConditionRegex = new Regex(@"factory new|minimal wear|field-tested|well-worn|battle-scarred", RegexOptions.IgnoreCase | RegexOptions.Compiled);
         private static readonly Regex SteamId64Regex = new Regex(@"^(7656\d{13})$", RegexOptions.Compiled);
         private static readonly Regex SteamXmlId64Regex = new Regex(@"<steamID64>\s*(7656\d{13})\s*</steamID64>", RegexOptions.IgnoreCase | RegexOptions.Compiled);
 
@@ -87,6 +91,7 @@ namespace SkinClubGiveawayDesktop
         {
             List<GiveawayWinner> winners = new List<GiveawayWinner>();
             if (string.IsNullOrEmpty(html) || PrizeStart(html) < 0) return winners;
+            Dictionary<string, string> conditions = PrizeConditions(html);
             MatchCollection rows = DivRowRegex.Matches(html);
             for (int n = 0; n < rows.Count; n++)
             {
@@ -103,6 +108,10 @@ namespace SkinClubGiveawayDesktop
                     .Where(delegate(string t) { return t.Length > 0; }).ToList();
                 Match profile = WinnerProfileRegex.Match(row, 0, skin);
                 if (titles.Count == 0 || !profile.Success) continue;
+                string condition;
+                // Some names have it already: "Doppler (Factory New) Phase 3".
+                if (titles.Count == 2 && !ConditionRegex.IsMatch(titles[1]) &&
+                    conditions.TryGetValue(titles[0] + "\n" + titles[1], out condition) && condition.Length > 0) titles.Add(condition);
                 GiveawayWinner w = new GiveawayWinner();
                 SetProfile(w, profile);
                 Match nick = CellTextRegex.Match(row, profile.Index, skin - profile.Index);
@@ -111,6 +120,31 @@ namespace SkinClubGiveawayDesktop
                 winners.Add(w);
             }
             return winners;
+        }
+
+        // The condition of each skin in the page's prize list, by "type\nname". The winners table leaves it out.
+        // Empty when the list gives none, or shows the same skin in two conditions: never a guess.
+        private static Dictionary<string, string> PrizeConditions(string html)
+        {
+            Dictionary<string, string> conditions = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (Match card in PrizeCardRegex.Matches(html))
+            {
+                string skin = CleanText(card.Groups[1].Value) + "\n" + CleanText(card.Groups[2].Value);
+                string condition = CleanText(card.Groups[3].Value), known;
+                if (conditions.TryGetValue(skin, out known) && !string.Equals(known, condition, StringComparison.OrdinalIgnoreCase)) condition = "";
+                conditions[skin] = condition;
+            }
+            return conditions;
+        }
+
+        // A skin you won that was saved without its condition: its page is read again, at most once a day.
+        internal static bool ConditionMissing(GiveawayItem item, DateTime now)
+        {
+            if (string.IsNullOrEmpty(item.WonPrize)) return false;
+            DateTime read;
+            if (DateTime.TryParse(item.ResultsCheckedAt, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out read) &&
+                now - read.ToUniversalTime() < TimeSpan.FromDays(1)) return false;
+            return item.WonPrize.Split(';').Any(delegate(string prize) { return prize.Contains(" | ") && !ConditionRegex.IsMatch(prize); });
         }
 
         // Where a prize starts: the skin's picture, or the coin icon of a "500 free coins" prize.
@@ -241,10 +275,13 @@ namespace SkinClubGiveawayDesktop
             {
                 if (i == null || !string.Equals(i.Status, "ended", StringComparison.OrdinalIgnoreCase)) return false;
                 if (!string.Equals(i.WinIdentity, identity, StringComparison.Ordinal)) return true;
-                return string.IsNullOrEmpty(i.ResultsCheckedAt) && now - GiveawayInfo.Recency(i) < ResultsWaitWindow;
+                return string.IsNullOrEmpty(i.ResultsCheckedAt) && now - GiveawayInfo.Recency(i) < ResultsWaitWindow || ConditionMissing(i, now);
             };
             List<GiveawayItem> due = data.Items.Where(isDue).ToList();
             if (due.Count == 0) return 0;
+            // Your own wins, read again only for the skin's condition. Such a check never takes a win away.
+            HashSet<GiveawayItem> known = new HashSet<GiveawayItem>(due.Where(delegate(GiveawayItem i)
+                { return !string.IsNullOrEmpty(i.WonPrize) && string.Equals(i.WinIdentity, identity, StringComparison.Ordinal); }));
 
             phase = "Checking winners lists for your prizes";
             ActivityLog.Write("WINS", "Checking " + due.Count + " ended giveaway" + (due.Count == 1 ? "" : "s") + " for your prizes");
@@ -292,6 +329,7 @@ namespace SkinClubGiveawayDesktop
                 if (winners.Count == 0) continue;       // no winners list on the page yet
                 string prize = string.Join("; ", winners.Where(delegate(GiveawayWinner w) { return IsMine(w, key, learned); })
                     .Select(delegate(GiveawayWinner w) { return w.Prize; }).ToArray());
+                if (prize.Length == 0 && known.Contains(item)) prize = item.WonPrize;
                 if (prize.Length > 0 && string.IsNullOrEmpty(item.WonPrize))
                 {
                     newWins++;

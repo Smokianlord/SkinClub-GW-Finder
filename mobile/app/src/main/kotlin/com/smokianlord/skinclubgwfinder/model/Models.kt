@@ -1,5 +1,7 @@
 package com.smokianlord.skinclubgwfinder.model
 
+import com.smokianlord.skinclubgwfinder.background.DailyRefresh
+
 import androidx.compose.runtime.Immutable
 
 enum class MainTab(val label: String) {
@@ -81,14 +83,18 @@ data class AppData(
     val quizzes: List<GiveawayItem> = emptyList(),
     val lastScan: String? = null,
     val lastDeepScan: String? = null,
+    // When a Deep Search last included YouTube and web search (see ScannerEngine.webSearchDue).
+    val lastWebSearch: String? = null,
     // Creator sites Deep Search has already looked up two years back (see ScannerEngine.archiveSlugs).
     val archivedHosts: List<String> = emptyList()
 )
 
 @Immutable
 data class AppSettings(
-    val refreshMinutes: Int = 10,
-    val autoDeepSearchMinutes: Int = 60,
+    // The time of the one automatic Refresh a day, "HH:mm" in the phone's time zone (see DailyRefresh).
+    val dailyRefresh: String = DailyRefresh.DEFAULT,
+    // Only while the app is open; 0 = off. Background checks never run a Deep Search.
+    val autoDeepSearchMinutes: Int = 0,
     val historyLimit: Int = 100,
     val notifications: Boolean = true,
     val historyLatestOnly: Boolean = true,
@@ -102,10 +108,12 @@ data class AppSettings(
     val customSyncUrl: String = "",
     val wirelessSyncEnabled: Boolean = true,
     // Your Steam profile link, SteamID64 or Steam name: ended giveaways' winners lists are checked for it.
-    val steamIdentity: String = ""
+    val steamIdentity: String = "",
+    // The daily Refresh also runs while the app is closed (see BackgroundChecks).
+    val backgroundChecks: Boolean = false
 ) {
     fun normalized(): AppSettings = copy(
-        refreshMinutes = refreshMinutes.coerceIn(1, 1440),
+        dailyRefresh = DailyRefresh.parse(dailyRefresh)?.toString() ?: DailyRefresh.DEFAULT,
         autoDeepSearchMinutes = if (autoDeepSearchMinutes <= 0) 0 else autoDeepSearchMinutes.coerceIn(15, 1440),
         historyLimit = historyLimit.coerceIn(5, 500),
         httpTimeoutSeconds = httpTimeoutSeconds.coerceIn(3, 60),

@@ -2,10 +2,10 @@
 
 # SkinClub GW Finder
 
-**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.5.7`)**
+**Windows Desktop & Android Mobile Giveaway Tracker, Scanner, and Wireless QR Sync Suite (`v2.6.0`)**
 
 [![Windows](https://img.shields.io/badge/Windows-10%20%2F%2011%20(.NET%204.8)-5426FF?style=for-the-badge&logo=windows)](SkinClubGWFinder.exe)
-[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.5.7)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
+[![Android](https://img.shields.io/badge/Android-8.0%2B%20(APK%20v2.6.0)-FF005E?style=for-the-badge&logo=android)](SkinClubGWFinder-Mobile.apk)
 [![Release](https://img.shields.io/github/v/release/Smokianlord/SkinClub-GW-Finder?style=for-the-badge&color=00E5FF)](https://github.com/Smokianlord/SkinClub-GW-Finder/releases)
 
 Track active SkinClub creator giveaways and community quizzes across any language, see ticket odds, deposits, prize pools, and deadlines at a glance, and sync seamlessly between Windows PC and Android over Wi-Fi QR pairing.
@@ -18,8 +18,11 @@ Track active SkinClub creator giveaways and community quizzes across any languag
 
 ## Previews
 
-### Windows Desktop — Dashboard & Finder (`v2.5.0`)
+### Windows Desktop — Dashboard & Finder (`v2.6.0`)
 ![SkinClub GW Finder Desktop](docs/screenshot.png)
+
+### Windows Desktop — Won Tab with Skin Wear (sample wins)
+![SkinClub GW Finder Desktop Won](docs/desktop-won.png)
 
 ### Windows Desktop — History & Find Old Giveaways
 ![SkinClub GW Finder Desktop History](docs/desktop-history.png)
@@ -27,17 +30,19 @@ Track active SkinClub creator giveaways and community quizzes across any languag
 ### Windows Desktop — Integrated Wireless & QR Sync View
 ![SkinClub GW Finder Desktop Sync](docs/desktop-sync.png)
 
-### Android Mobile App — Dashboard, History & Won (`v2.5.0`)
+### Android Mobile App — Dashboard, History, Won & Settings (`v2.6.0`, sample wins)
 ![SkinClub GW Finder Mobile Showcase](docs/mobile-showcase.png)
 
 ---
 
-## Android Mobile App Review & Highlights (`v2.5.0`)
+## Android Mobile App Review & Highlights (`v2.6.0`)
 
 Built natively in **Kotlin + Jetpack Compose** inside [`mobile/`](mobile/), the companion Android app mirrors the full Desktop engine with standalone scanning support — no USB cables or cloud accounts required.
 
-### What stands out in v2.5.0
-- **Won tab & Find old giveaways:** your prizes with full skin names and a copy button, and a one-press search for every creator site's older giveaways (back to December 2024), done once per site in about a minute and a half.
+### What stands out in v2.6.0
+- **Runs by itself once a day:** one light Refresh at 6 AM (the time is yours to set), also with the app closed if you turn that on in Settings, with a notification that names the prize when you win.
+- **Protected list:** a list or settings file damaged by a crash or empty battery is restored from its backup.
+- **Won tab & Find old giveaways:** your prizes with full skin names, their wear and a copy button, and a one-press search for every creator site's older giveaways (back to December 2024), done once per site in about a minute and a half.
 - **Clean new look:** Settings beside Sync, a three-button action row, compact stat cards and scrolling pill tabs.
 - **Fullscreen Adaptive App Icon:** Full-bleed edge-to-edge SkinClub indigo & radiant 3D gift adaptive icon (`mipmap-anydpi-v26` + monochrome Material You icon) with **zero white borders** on any Android launcher shape.
 - **Premium Animated Startup Splash:** Smooth Android 12–15 platform splash handoff into a GPU-accelerated Compose reveal (`StartupSplashOverlay`) with an orbiting neon ring, specular sheen across the 3D emblem, and a live initialization rail that holds until local data finishes loading — zero blank screens or `"Loading..."` flashes.
@@ -55,12 +60,13 @@ Built natively in **Kotlin + Jetpack Compose** inside [`mobile/`](mobile/), the 
 ## Windows Desktop Features
 
 ### Finding & Reading Giveaways
-- **Deep Search:** Searches Telegram, YouTube, web results, and 108 built-in creator domains automatically probing current and upcoming monthly giveaway dates, plus newly discovered creators learned from added links.
+- **Deep Search:** Searches Telegram, YouTube, web results, and 108 built-in creator domains automatically probing each creator's 1st, 2nd and 3rd giveaway of the current, coming and last two months, plus newly discovered creators learned from added links.
 - **Multi-Language Support:** Parses giveaways in English, Spanish, Portuguese, Turkish, Arabic, Russian, and more — extracting prize pools, tickets left, dated STEP 2 entry promocodes, normalized USD minimum deposits (e.g. `2$`), and live countdown deadlines.
 - **Quizzes Tab:** Tracks live & recently closed `community.skin.club` quizzes with 1st-place prize, participant count, and exact end time ordering.
 - **Won Tab:** Add your Steam profile link or name in Settings; every ended giveaway's winners list is checked and each skin you won is listed with a copy button, in a column that widens to fit the full name.
 - **History Kept for Good & Find Old Giveaways:** Nothing found is ever deleted. The History tab's **Find old giveaways** button searches each creator site once for giveaways back to December 2024 and retries sites that could not be read; Deep Search itself stays fast and only looks for new ones.
-- **Background Monitoring & System Tray:** Runs quiet automatic checks (60-minute Deep Search and 10-minute saved giveaway refresh, configurable in Settings), hides cleanly to the system tray on close, and sends optional Windows notifications for new finds or giveaways closing today.
+- **Safe Saving:** Every save keeps the previous version as a backup. A list or settings file damaged by a crash or power cut is restored from it automatically.
+- **Background Monitoring & System Tray:** Runs quiet automatic checks (60-minute Deep Search and 10-minute saved giveaway refresh, configurable in Settings; the automatic Deep Search checks creator sites and Telegram, and adds YouTube and web search once a day), hides cleanly to the system tray on close, can start with Windows hidden in the tray, and sends optional Windows notifications for new finds or giveaways closing today.
 
 ### Integrated Wireless QR Sync (`Sync` Tab)
 - Located right in the main header bar (`SETTINGS | SYNC | ADD LINKS | REFRESH | DEEP SEARCH`).

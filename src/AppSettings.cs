@@ -15,10 +15,13 @@ namespace SkinClubGiveawayDesktop
         public int RefreshMinutes { get; set; }
         // How often the automatic timer also runs a full Deep Search to find new giveaways
         // (0 = never; only the Deep Search button finds new ones then). A Refresh only
-        // re-checks giveaways that are already saved.
+        // re-checks giveaways that are already saved. The automatic one checks the creators' sites and
+        // Telegram; YouTube and web search are added once a day (see Scanner.WebSearchDue).
         public int AutoDeepSearchMinutes { get; set; }
         public int HistoryLimit { get; set; }
         public bool Notifications { get; set; }
+        // Windows starts the app at sign-in, hidden in the tray (see Autostart).
+        public bool StartWithWindows { get; set; }
         // History shows only each creator's newest ended giveaway (older ones stay saved).
         public bool HistoryLatestOnly { get; set; }
         public int HttpTimeoutSeconds { get; set; }
@@ -69,8 +72,8 @@ namespace SkinClubGiveawayDesktop
         public void Normalize()
         {
             RefreshMinutes = Clamp(RefreshMinutes, 1, 1440);
-            // A Deep Search sends a few hundred search and page requests; more often than every
-            // 15 minutes would mostly get the app rate-limited by the search sites.
+            // A Deep Search asks the giveaway server for over a thousand pages; more often than every
+            // 15 minutes would only add load.
             AutoDeepSearchMinutes = AutoDeepSearchMinutes <= 0 ? 0 : Clamp(AutoDeepSearchMinutes, 15, 1440);
             HistoryLimit = Clamp(HistoryLimit, 5, 500);
             HttpTimeoutSeconds = Clamp(HttpTimeoutSeconds, 3, 60);
@@ -93,22 +96,24 @@ namespace SkinClubGiveawayDesktop
 
         private static AppSettings Load()
         {
-            AppSettings loaded = null;
-            try
-            {
-                if (File.Exists(SettingsFile))
-                {
-                    JavaScriptSerializer js = new JavaScriptSerializer();
-                    loaded = js.Deserialize<AppSettings>(File.ReadAllText(SettingsFile, Encoding.UTF8));
-                }
-            }
-            catch (Exception ex)
-            {
-                Diag.Swallow("Reading settings.json (defaults used)", ex);
-            }
+            // The previous save (settings.json.bak) is used when the file is damaged or gone.
+            AppSettings loaded = Read(SettingsFile) ?? Read(SettingsFile + ".bak");
             if (loaded == null) loaded = new AppSettings();
             loaded.Normalize();
             return loaded;
+        }
+
+        private static AppSettings Read(string path)
+        {
+            try
+            {
+                return File.Exists(path) ? new JavaScriptSerializer().Deserialize<AppSettings>(SafeFile.ReadPatiently(path)) : null;
+            }
+            catch (Exception ex)
+            {
+                Diag.Swallow("Reading " + Path.GetFileName(path), ex);
+                return null;
+            }
         }
 
         public void Save()
@@ -116,12 +121,7 @@ namespace SkinClubGiveawayDesktop
             try
             {
                 Normalize();
-                Directory.CreateDirectory(DataStore.DataDir);
-                JavaScriptSerializer js = new JavaScriptSerializer();
-                string temp = SettingsFile + ".tmp";
-                File.WriteAllText(temp, Indent(js.Serialize(this)), new UTF8Encoding(false));
-                if (File.Exists(SettingsFile)) File.Replace(temp, SettingsFile, null);
-                else File.Move(temp, SettingsFile);
+                SafeFile.Write(SettingsFile, Indent(new JavaScriptSerializer().Serialize(this)), new UTF8Encoding(false));
             }
             catch (Exception ex)
             {

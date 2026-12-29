@@ -1,5 +1,8 @@
 package com.smokianlord.skinclubgwfinder.ui.components
 
+import android.content.Intent
+import android.net.Uri
+import android.provider.Settings
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -44,6 +47,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
@@ -52,6 +56,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.smokianlord.skinclubgwfinder.background.DailyRefresh
 import com.smokianlord.skinclubgwfinder.model.AppSettings
 import com.smokianlord.skinclubgwfinder.model.QrSyncPayload
 import com.smokianlord.skinclubgwfinder.model.SyncMeta
@@ -126,7 +131,7 @@ fun SettingsDialog(
     onDismiss: () -> Unit,
     onSave: (AppSettings) -> Unit
 ) {
-    var refreshMin by remember { mutableStateOf(current.refreshMinutes.toString()) }
+    var refreshAt by remember { mutableStateOf(current.dailyRefresh) }
     var deepMin by remember { mutableStateOf(current.autoDeepSearchMinutes.toString()) }
     var historyLimit by remember { mutableStateOf(current.historyLimit.toString()) }
     var notifications by remember { mutableStateOf(current.notifications) }
@@ -135,6 +140,8 @@ fun SettingsDialog(
     var syncPort by remember { mutableStateOf(current.syncPort.toString()) }
     var customSyncUrl by remember { mutableStateOf(current.customSyncUrl) }
     var steamIdentity by remember { mutableStateOf(current.steamIdentity) }
+    var backgroundChecks by remember { mutableStateOf(current.backgroundChecks) }
+    val context = LocalContext.current
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -147,8 +154,8 @@ fun SettingsDialog(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                SettingNumberField("RECHECK SAVED GIVEAWAYS EVERY (MINUTES)", refreshMin) { refreshMin = it }
-                SettingNumberField("SEARCH FOR NEW GIVEAWAYS EVERY (MIN, 15+, 0=OFF)", deepMin) { deepMin = it }
+                SettingNumberField("REFRESH ONCE A DAY AT (24-HOUR TIME, LIKE 06:00)", refreshAt, time = true) { refreshAt = it }
+                SettingNumberField("DEEP SEARCH WHILE THE APP IS OPEN, EVERY (MIN, 0=OFF)", deepMin) { deepMin = it }
                 SettingNumberField("WI-FI & QR SYNC PORT (DEFAULT 47821)", syncPort) { syncPort = it }
 
                 // Your Steam account: ended giveaways' winners lists are checked for it (Won tab).
@@ -214,13 +221,40 @@ fun SettingsDialog(
                     )
                     Text("History shows only each creator's latest giveaway", fontSize = 12.5.sp, color = ScColors.Text)
                 }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { backgroundChecks = !backgroundChecks }
+                ) {
+                    Checkbox(
+                        checked = backgroundChecks,
+                        onCheckedChange = { backgroundChecks = it },
+                        colors = CheckboxDefaults.colors(checkedColor = ScColors.Hot, checkmarkColor = Color.White)
+                    )
+                    Text("Do the daily Refresh also when the app is closed (never a Deep Search)", fontSize = 12.5.sp, color = ScColors.Text)
+                }
+                if (backgroundChecks) {
+                    // Many phones stop closed apps unless you allow it, and only you can.
+                    Text(
+                        "Allow auto launch and background activity for this app in the phone's settings, or the phone may stop it. Tap to open them.",
+                        fontSize = 11.5.sp,
+                        color = ScColors.LinkColor,
+                        modifier = Modifier
+                            .clickable {
+                                runCatching {
+                                    context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                                }
+                            }
+                            .padding(start = 14.dp, end = 4.dp)
+                    )
+                }
             }
         },
         confirmButton = {
             Button(
                 onClick = {
                     val next = current.copy(
-                        refreshMinutes = refreshMin.toIntOrNull() ?: current.refreshMinutes,
+                        dailyRefresh = DailyRefresh.parse(refreshAt)?.toString() ?: current.dailyRefresh,
                         autoDeepSearchMinutes = deepMin.toIntOrNull() ?: current.autoDeepSearchMinutes,
                         historyLimit = historyLimit.toIntOrNull() ?: current.historyLimit,
                         notifications = notifications,
@@ -228,7 +262,8 @@ fun SettingsDialog(
                         wirelessSyncEnabled = wirelessEnabled,
                         syncPort = syncPort.toIntOrNull() ?: current.syncPort,
                         customSyncUrl = customSyncUrl.trim(),
-                        steamIdentity = steamIdentity.trim()
+                        steamIdentity = steamIdentity.trim(),
+                        backgroundChecks = backgroundChecks
                     ).normalized()
                     onSave(next)
                     onDismiss()
@@ -247,14 +282,15 @@ fun SettingsDialog(
 }
 
 @Composable
-private fun SettingNumberField(label: String, value: String, onValueChange: (String) -> Unit) {
+private fun SettingNumberField(label: String, value: String, time: Boolean = false, onValueChange: (String) -> Unit) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text(label, color = ScColors.LinkColor, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
         OutlinedTextField(
             value = value,
-            onValueChange = { input -> onValueChange(input.filter { it.isDigit() }) },
+            onValueChange = { input -> onValueChange(input.filter { it.isDigit() || time && it in ":." }) },
             singleLine = true,
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            // Number keyboards have no colon.
+            keyboardOptions = KeyboardOptions(keyboardType = if (time) KeyboardType.Text else KeyboardType.Number),
             colors = fieldColors(),
             modifier = Modifier.fillMaxWidth()
         )

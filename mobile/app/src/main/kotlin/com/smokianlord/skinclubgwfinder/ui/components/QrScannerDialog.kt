@@ -124,7 +124,7 @@ fun QrScannerDialog(
                         fontWeight = FontWeight.ExtraBold
                     )
                     Text(
-                        text = "Point at PC SkinClubSync or another phone",
+                        text = "Point at the QR code on your PC or another phone",
                         color = ScColors.Muted,
                         fontSize = 11.5.sp
                     )

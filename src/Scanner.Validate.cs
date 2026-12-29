@@ -230,6 +230,7 @@ namespace SkinClubGiveawayDesktop
             if (scanned.Quizzes != null && scanned.Quizzes.Count > 0) live.Quizzes = scanned.Quizzes;
             live.LastScan = scanned.LastScan;
             live.LastDeepScan = scanned.LastDeepScan;
+            if (scanned.LastWebSearch != null) live.LastWebSearch = scanned.LastWebSearch;
             if (scanned.ArchivedHosts != null)
             {
                 if (live.ArchivedHosts == null) live.ArchivedHosts = new List<string>();
@@ -412,7 +413,6 @@ namespace SkinClubGiveawayDesktop
                 await RefreshQuizzesAsync(data);
                 await CheckWinsAsync(data);
                 data.LastScan = DateTime.UtcNow.ToString("o");
-                DataStore.Save(data);
                 ActivityLog.Write("SCAN", "Refresh complete; " + updates.Length + " pages checked");
                 return data;
             }

@@ -69,6 +69,8 @@ namespace SkinClubGiveawayDesktop
         public List<GiveawayItem> Quizzes { get; set; }
         public string LastScan { get; set; }
         public string LastDeepScan { get; set; }
+        // When a Deep Search last included YouTube and web search (see Scanner.WebSearchDue).
+        public string LastWebSearch { get; set; }
         // Creator sites already searched for their old giveaways (back to Scanner.ArchiveStart) by the
         // History tab's "Find old giveaways". Each site is searched once; one with unreadable pages is
         // left off so the next press tries it again. Deep Search never does this search.

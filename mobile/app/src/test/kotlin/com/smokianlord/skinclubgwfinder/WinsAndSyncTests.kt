@@ -159,6 +159,46 @@ class WinsAndSyncTests {
         assertEquals(null, ServerLimiter.forUrl("https://www.youtube.com/watch?v=1"))
     }
 
+    // The winners table names the skin only; its condition is in the page's prize list.
+    @Test
+    fun skinCondition_isReadFromThePrizeList() {
+        val me = "76561190000000042"; val other = "76561190000000077"
+        fun row(id: String, type: String, name: String) =
+            "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">4</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/$id\"><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div>" +
+                "<div class=\"club-table__cell\"><div class=\"club-skin-in-table\"><img src=\"/a.webp\"></div><div class=\"club-text-14-medium club-dotted-1\">$type</div><div class=\"club-text-14-600 club-dotted-1\">$name</div></div><div class=\"club-table__cell\"></div></div>"
+        fun card(type: String, name: String, condition: String?) =
+            "<li><p class=\"club-h4-title\">$type</p> <h3 class=\"club-h4-title\"><span class=\"club-dotted-2\">$name</span></h3> " +
+                (if (condition == null) "" else "<p class=\"club-text-16-caps-xbold club-hidden-sm\">$condition</p>") + "</li>"
+        val page = row(me, "M4A1-S", "Glitched Paint") + row(other, "AK-47", "Redline") + row(other, "★ Talon Knife", "Doppler (Factory New) Phase 2") + row(other, "Glock-18", "Neo-Noir") +
+            card("M4A1-S", "Glitched Paint", "Minimal Wear") + card("AK-47", "Redline", "Field-Tested") + card("AK-47", "Redline", "Well-Worn") + card("★ Talon Knife", "Doppler (Factory New) Phase 2", "Factory New")
+        assertEquals(
+            listOf("M4A1-S | Glitched Paint (Minimal Wear)", "AK-47 | Redline", "★ Talon Knife | Doppler (Factory New) Phase 2", "Glock-18 | Neo-Noir"),
+            WinCheck.parseWinners(page).map { it.prize }
+        )
+        val now = java.time.Instant.parse("2026-12-29T12:00:00Z")
+        fun missing(prize: String?, read: String?) = WinCheck.conditionMissing(GiveawayItem(url = "https://a.club/010926/", wonPrize = prize, resultsCheckedAt = read), now)
+        assertTrue(missing("AK-47 | Redline", "2026-12-24T15:06:07.4888242Z"))
+        assertTrue(missing("AK-47 | Redline (Field-Tested); AWP | Fade", "2026-12-24T00:00:00Z"))
+        assertFalse(missing("AK-47 | Redline", "2026-12-29T02:00:00Z"))
+        assertFalse(missing("AK-47 | Redline (Field-Tested)", "2026-12-24T00:00:00Z"))
+        assertFalse(missing("500 free coins", "2026-12-24T00:00:00Z"))
+        assertFalse(missing(null, "2026-12-24T00:00:00Z"))
+        assertEquals("AK-47 | Redline (Field-Tested)", WinCheck.keepPrizeDetail("AK-47 | Redline", "AK-47 | Redline (Field-Tested)"))
+    }
+
+    @Test
+    fun winNotification_showsTheLatestPrize() {
+        fun win(url: String, prize: String, ended: String) =
+            GiveawayItem(creator = "Someone", url = "https://$url/", status = "ended", wonPrize = prize, historySince = ended)
+        val october = win("a.club/011026", "AWP | Fade (Factory New)", "2026-10-31T00:00:00Z")
+        val december = win("b.club/011126", "M4A1-S | Glitched Paint (Minimal Wear); AK-47 | Redline (Field-Tested)", "2026-12-01T00:00:00Z")
+        val sameDay = win("c.club/011226", "Glock-18 | Neo-Noir (Well-Worn)", "2026-12-01T00:00:00Z")
+        assertEquals("AWP | Fade (Factory New)", GiveawayInfo.latestPrize(listOf(october)))
+        assertEquals("M4A1-S | Glitched Paint (Minimal Wear)", GiveawayInfo.latestPrize(listOf(october, december)))
+        assertEquals("M4A1-S | Glitched Paint (Minimal Wear)", GiveawayInfo.latestPrize(listOf(december, october)))
+        assertEquals("Glock-18 | Neo-Noir (Well-Worn)", GiveawayInfo.latestPrize(listOf(december, sameDay, october)))
+    }
+
     @Test
     fun coinPrizes_participantNames_andProfileSwitch() {
         val coinPage = "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000042\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Finding Dori (music)</div></a></div><div class=\"club-table__cell\"><svg><use xlink:href=\"main.stack.svg#image-club-coin\"></use></svg><div class=\"club-text-14-medium\">500</div><div class=\"club-text-14-600\">free coins</div></div><div class=\"club-table__cell\"></div></div><div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">8</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/76561190000000077\"><svg><use xlink:href=\"main.stack.svg#image-club-steam\"></use></svg><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div><div class=\"club-table__cell\"></div><div class=\"club-table__cell\"></div></div>"

@@ -186,6 +186,8 @@ namespace SkinClubGiveawayDesktop
             EventHandler apply = delegate { try { SetWindowTheme(control.Handle, "DarkMode_Explorer", null); } catch (Exception swallowed) { Diag.Swallow("Applying dark scrollbars", swallowed); } };
             if (control.IsHandleCreated) apply(control, EventArgs.Empty);
             control.HandleCreated += apply;
+            // A table's scroll bars are controls of their own and do not take over its theme.
+            foreach (Control child in control.Controls) if (child is ScrollBar) DarkScrollBars(child);
         }
 
         public static void DarkTitleBar(IntPtr handle)
@@ -1109,6 +1111,16 @@ namespace SkinClubGiveawayDesktop
     public class BufferedGrid : DataGridView
     {
         public BufferedGrid() { DoubleBuffered = true; }
+
+        // Called with the new width just before the table gets narrower, so its columns can shrink first.
+        // Afterwards is too late: the bottom scroll bar would flash.
+        public Action<int> Narrowing;
+
+        protected override void SetBoundsCore(int x, int y, int width, int height, BoundsSpecified specified)
+        {
+            if (Narrowing != null && width < Width) Narrowing(width);
+            base.SetBoundsCore(x, y, width, height, specified);
+        }
 
         public static readonly Color Glass = Color.FromArgb(212, 22, 20, 44);
 

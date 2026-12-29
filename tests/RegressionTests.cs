@@ -105,6 +105,299 @@ static class RegressionTests
     }
     static string Describe(Control c) { return c.GetType().Name + " '" + (c.Text.Length > 30 ? c.Text.Substring(0, 30) : c.Text) + "'"; }
 
+    // A crash or power cut can leave data.json or settings.json cut short or full of zeros.
+    static void CheckDamagedFiles(string folder)
+    {
+        string file = DataStore.DataFile, bak = file + ".bak";
+        AppData mine = new AppData();
+        for (int n = 1; n <= 6; n++)
+            mine.Items.Add(new GiveawayItem { Creator = "Mine" + n, Url = "https://mine" + n + ".club/010926/", Status = "ended", MinimumDeposit = "10$", Joined = n == 1, WonPrize = n == 2 ? "AK-47" : null });
+        foreach (string damage in new[] { "zeros", "half", "missing" })
+        {
+            File.Delete(file);
+            File.Delete(bak);
+            DataStore.Save(mine);
+            DataStore.Save(mine);
+            byte[] good = File.ReadAllBytes(file);
+            if (damage == "zeros") File.WriteAllBytes(file, new byte[good.Length]);
+            else if (damage == "half") File.WriteAllBytes(file, good.Take(good.Length / 2).ToArray());
+            else File.Delete(file);
+            AppData back = DataStore.Load();
+            Check(back.Items.Count == 6 && back.Items[0].Joined && back.Items[1].WonPrize == "AK-47" && DataStore.RestoreNote != null,
+                "A " + damage + " data file is restored from the backup with joined and won entries");
+            Check(File.ReadAllBytes(bak).SequenceEqual(good) && File.ReadAllBytes(file).SequenceEqual(good), "The good backup is still there afterwards (" + damage + ")");
+            Check(DataStore.Load().Items.Count == 6 && DataStore.RestoreNote == null, "The next start reads the restored list normally (" + damage + ")");
+        }
+        // The file is damaged while the app runs: the next save must not turn the damaged file into the backup.
+        byte[] whole = File.ReadAllBytes(bak);
+        File.WriteAllBytes(file, new byte[whole.Length]);
+        DataStore.Save(mine);
+        Check(File.ReadAllBytes(bak).SequenceEqual(whole) && File.ReadAllBytes(file).SequenceEqual(whole), "Saving over a damaged file keeps the good backup");
+        // Both damaged: the newest copy made before a sync is used.
+        string copies = Path.Combine(folder, "backups");
+        Directory.CreateDirectory(copies);
+        File.WriteAllBytes(Path.Combine(copies, "data.json.sync-20261201-000000.bak"), whole);
+        File.WriteAllBytes(file, new byte[50]);
+        File.WriteAllBytes(bak, new byte[50]);
+        Check(DataStore.Load().Items.Count == 6, "With the backup damaged too, the copy made before a sync is restored");
+        // Locked by another program is not damaged.
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            bool refused = false;
+            try { DataStore.Load(); } catch (IOException) { refused = true; }
+            Check(refused, "A data file locked by another program is never replaced");
+        }
+        Check(DataStore.Load().Items.Count == 6, "The list is read again once the file is free");
+
+        PropertyInfo currentSettings = typeof(AppSettings).GetProperty("Current");
+        FieldInfo loadedSettings = typeof(AppSettings).GetField("current", BindingFlags.NonPublic | BindingFlags.Static);
+        AppSettings mySettings = new AppSettings { SteamIdentity = "https://steamcommunity.com/profiles/76561190000000042", RefreshMinutes = 25 };
+        mySettings.Save();
+        mySettings.Save();
+        File.WriteAllBytes(AppSettings.SettingsFile, new byte[300]);
+        loadedSettings.SetValue(null, null);
+        AppSettings read = AppSettings.Current;
+        Check(read.RefreshMinutes == 25 && read.SteamIdentity.EndsWith("0042"), "Damaged settings are restored from their backup, Steam profile included");
+        File.Delete(AppSettings.SettingsFile);
+        File.Delete(AppSettings.SettingsFile + ".bak");
+        foreach (string kept in Directory.GetFiles(folder, "settings.json.corrupt-*")) File.Delete(kept);
+        AppSettings.Current = new AppSettings();
+
+        string log = Path.Combine(folder, "logs", "activity.log");
+        ActivityLog.StartFile(log);
+        ActivityLog.Write("ERROR", "kept for later");
+        ActivityLog.Write("CHECK", "https://probe.club/030127/");
+        ActivityLog.Write("RESULT", "https://probe.club/030127/ \u2014 unknown");
+        ActivityLog.Write("RESULT", "https://real.club/030127/ \u2014 active");
+        ActivityLog.SaveFile();
+        string saved = File.ReadAllText(log);
+        Check(saved.Contains("kept for later") && saved.Contains("real.club") && !saved.Contains("probe.club"), "The activity log is saved to a file, without links that do not exist");
+        typeof(ActivityLog).GetField("logFile", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null, null);
+    }
+
+    // Opening a tab with wider columns must not show the table's bottom scroll bar, not even for a moment.
+    static void CheckTableScrollBars()
+    {
+        AppData many = new AppData();
+        for (int n = 0; n < 30; n++)
+        {
+            many.Items.Add(new GiveawayItem { Creator = "C" + n, Url = "https://c" + n + ".club/011226/", Status = n < 15 ? "active" : "ended", WonPrize = n > 25 ? "AK-47" : null });
+            many.Quizzes.Add(new GiveawayItem { Creator = "Quiz " + n, Url = "https://community.skin.club/en/quizzes/q" + n, Status = "active", PrizePool = "Knife" });
+        }
+        using (MainForm form = new MainForm(many, false))
+        {
+            form.Size = form.MinimumSize;
+            form.Show();
+            Application.DoEvents();
+            DataGridView grid = (DataGridView)Field(form, "grid");
+            string flashed = "", tab = "";
+            grid.Controls.OfType<HScrollBar>().First().VisibleChanged += delegate(object bar, EventArgs e) { if (((Control)bar).Visible) flashed += tab + " "; };
+            string[] tabs = { "active", "quizzes", "joined", "quizzes", "history", "quizzes", "won", "quizzes", "active", "won", "joined", "won", "history", "won", "active" };
+            foreach (string next in tabs)
+            {
+                tab = next;
+                ((Button)Field(form, next + "Button")).PerformClick();
+                Application.DoEvents();
+            }
+            Check(flashed == "", "The table's bottom scroll bar does not flash when the tab changes" + (flashed == "" ? "" : ": " + flashed));
+            ((Button)Field(form, "quizzesButton")).PerformClick();
+            Application.DoEvents();
+            VScrollBar side = grid.Controls.OfType<VScrollBar>().First();
+            using (Bitmap picture = new Bitmap(form.Width, form.Height))
+            {
+                form.DrawToBitmap(picture, new Rectangle(Point.Empty, form.Size));
+                Point corner = form.PointToClient(side.PointToScreen(new Point(3, side.Height * 3 / 4)));
+                Point frame = form.PointToScreen(Point.Empty);
+                Color colour = picture.GetPixel(corner.X + frame.X - form.Left, corner.Y + frame.Y - form.Top);
+                Check(side.Visible && colour.GetBrightness() < 0.3f, "The table's side scroll bar is dark (" + colour.Name + ")");
+            }
+        }
+    }
+
+    // Answers every link with the winners page saved for it.
+    sealed class WinnersHandler : HttpMessageHandler
+    {
+        public readonly Dictionary<string, string> Pages = new Dictionary<string, string>();
+        public int Asked;
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            Interlocked.Increment(ref Asked);
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { RequestMessage = request, Content = new StringContent(Pages[request.RequestUri.Host], System.Text.Encoding.UTF8, "text/html") });
+        }
+    }
+
+    static string WonRow(string id, string type, string name)
+    {
+        return "<div class=\"club-table__row\" role=\"row\"><div class=\"club-table__cell\">4</div><div class=\"club-table__cell\"><a href=\"https://steamcommunity.com/profiles/" + id + "\"><div class=\"club-text-14-medium club-dotted-1\">Someone</div></a></div>" +
+            "<div class=\"club-table__cell\"><div class=\"club-skin-in-table\"><img src=\"/a.webp\"></div><div class=\"club-text-14-medium club-dotted-1\">" + type + "</div><div class=\"club-text-14-600 club-dotted-1\">" + name + "</div></div><div class=\"club-table__cell\"></div></div>";
+    }
+
+    static string PrizeCard(string type, string name, string condition)
+    {
+        return "<li><p class=\"club-h4-title\">" + type + "</p> <h3 class=\"club-h4-title\"><span class=\"club-dotted-2\">" + name + "</span></h3> " +
+            (condition == null ? "" : "<p class=\"club-text-16-caps-xbold club-hidden-sm\">" + condition + "</p>") + "</li>";
+    }
+
+    // The winners table names the skin only; its condition is in the page's prize list.
+    static void CheckSkinConditions()
+    {
+        const string me = "76561190000000042", other = "76561190000000077";
+        string page = WonRow(me, "M4A1-S", "Glitched Paint") + WonRow(other, "AK-47", "Redline") + WonRow(other, "★ Talon Knife", "Doppler (Factory New) Phase 2") + WonRow(other, "Glock-18", "Neo-Noir") +
+            "<ul>" + PrizeCard("M4A1-S", "Glitched Paint", "Minimal Wear") + PrizeCard("AK-47", "Redline", "Field-Tested") + PrizeCard("AK-47", "Redline", "Well-Worn") + PrizeCard("★ Talon Knife", "Doppler (Factory New) Phase 2", "Factory New") + "</ul>";
+        Check(string.Join("; ", Scanner.ParseWinners(page).Select(w => w.Prize)) == "M4A1-S | Glitched Paint (Minimal Wear); AK-47 | Redline; ★ Talon Knife | Doppler (Factory New) Phase 2; Glock-18 | Neo-Noir",
+            "Wins: the skin's condition is read from the prize list, and never guessed between two");
+        DateTime now = new DateTime(2026, 12, 29, 12, 0, 0, DateTimeKind.Utc);
+        Func<string, string, bool> missing = (prize, read) => Scanner.ConditionMissing(new GiveawayItem { WonPrize = prize, ResultsCheckedAt = read }, now);
+        Check(missing("AK-47 | Redline", "2026-12-24T15:06:07.4888242Z") && !missing("AK-47 | Redline", "2026-12-29T02:00:00Z") && !missing("AK-47 | Redline (Field-Tested)", "2026-12-24T00:00:00Z") &&
+              !missing("500 free coins", "2026-12-24T00:00:00Z") && !missing("", "2026-12-24T00:00:00Z") && missing("AK-47 | Redline (Field-Tested); AWP | Fade", "2026-12-24T00:00:00Z"),
+            "Wins: only a skin saved without its condition is looked up again, once a day");
+
+        Func<string, string, string, GiveawayItem> win = (url, prize, ended) => new GiveawayItem { Creator = "Someone", Url = "https://" + url + "/", Status = "ended", WonPrize = prize, HistorySince = ended };
+        GiveawayItem october = win("a.club/011026", "AWP | Fade (Factory New)", "2026-10-31T00:00:00Z"), december = win("b.club/011126", "M4A1-S | Glitched Paint (Minimal Wear); AK-47 | Redline (Field-Tested)", "2026-12-01T00:00:00Z"),
+            sameDay = win("c.club/011226", "Glock-18 | Neo-Noir (Well-Worn)", "2026-12-01T00:00:00Z");
+        Check(GiveawayInfo.LatestPrize(new[] { october }) == "AWP | Fade (Factory New)" && GiveawayInfo.LatestPrize(new[] { october, december }) == "M4A1-S | Glitched Paint (Minimal Wear)" &&
+              GiveawayInfo.LatestPrize(new[] { december, october }) == "M4A1-S | Glitched Paint (Minimal Wear)" && GiveawayInfo.LatestPrize(new[] { december, sameDay, october }) == "Glock-18 | Neo-Noir (Well-Worn)",
+            "Win notification: shows the latest prize won, without the creator");
+
+        FieldInfo client = typeof(Scanner).GetField("Client", BindingFlags.NonPublic | BindingFlags.Static);
+        object before = client.GetValue(null);
+        AppSettings settings = AppSettings.Current;
+        try
+        {
+            WinnersHandler web = new WinnersHandler();
+            web.Pages["mine.club"] = page;
+            web.Pages["gone.club"] = WonRow(other, "AWP", "Fade") + PrizeCard("AWP", "Fade", "Factory New");
+            client.SetValue(null, new HttpClient(web));
+            AppSettings.Current = new AppSettings { SteamIdentity = me };
+            Func<string, string, GiveawayItem> won = (host, prize) => new GiveawayItem { Creator = host, Url = "https://" + host + "/011026/", Status = "ended", WonPrize = prize, ResultsCheckedAt = "2026-01-01T00:00:00Z", WinIdentity = Scanner.IdentityWithLearnedId("id:" + me, null) };
+            AppData d = new AppData();
+            d.Items.Add(won("mine.club", "M4A1-S | Glitched Paint"));
+            d.Items.Add(won("gone.club", "AWP | Fade"));
+            d.Items.Add(won("other.club", null));
+            Task<int> check = Task.Run(() => Scanner.CheckWinsAsync(d));
+            Check(check.GetAwaiter().GetResult() == 0 && d.Items[0].WonPrize == "M4A1-S | Glitched Paint (Minimal Wear)", "Wins: a prize saved without its condition gets it, and is not announced again");
+            Check(d.Items[1].WonPrize == "AWP | Fade", "Wins: looking up the condition never removes a saved win");
+            int asked = web.Asked;
+            Task.Run(() => Scanner.CheckWinsAsync(d)).GetAwaiter().GetResult();
+            Check(asked == 2 && web.Asked == 2, "Wins: only those pages are read, and not again the same day (" + asked + ", " + web.Asked + ")");
+        }
+        finally { client.SetValue(null, before); AppSettings.Current = settings; }
+    }
+
+    // A wide window shares its spare room between the Won tab's columns, with the copy buttons next to the text.
+    static void CheckWonColumns()
+    {
+        AppData d = new AppData();
+        d.Items.Add(new GiveawayItem { Creator = "Vitokng", Url = "https://vitokng.club/011026/", Status = "ended", Ticket = "150 / 200", WonPrize = "M4A1-S | Glitched Paint (Minimal Wear)" });
+        d.Items.Add(new GiveawayItem { Creator = "Alpha", Url = "https://alpha.club/010926/", Status = "active" });
+        using (MainForm form = new MainForm(d, false))
+        {
+            form.Show();
+            form.Size = new Size(1920, 1040);
+            Application.DoEvents();
+            DataGridView grid = (DataGridView)Field(form, "grid");
+            string flashed = "";
+            grid.Controls.OfType<HScrollBar>().First().VisibleChanged += delegate(object bar, EventArgs e) { if (((Control)bar).Visible) flashed += form.Width + " "; };
+            ((Button)Field(form, "wonButton")).PerformClick();
+            Application.DoEvents();
+            Func<string, int> width = name => grid.Columns[name].Width;
+            int all = grid.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).Sum(c => c.Width);
+            Check(grid.Width > 1700 && width("Link") < all * 0.3 && width("PrizePool") < all * 0.4 && width("Link") > 200 && all <= grid.ClientSize.Width,
+                "Won tab: a wide window has no big gap after the links (" + string.Join(", ", grid.Columns.Cast<DataGridViewColumn>().Where(c => c.Visible).Select(c => c.Name + " " + c.Width)) + ")");
+            MethodInfo copy = typeof(MainForm).GetMethod("CopyButtonRect", BindingFlags.NonPublic | BindingFlags.Instance);
+            Rectangle cell = grid.GetCellDisplayRectangle(grid.Columns["Link"].Index, 0, false);
+            Rectangle button = (Rectangle)copy.Invoke(form, new object[] { cell, "Link" });
+            int text = 0;
+            using (Font font = new Font("Segoe UI", 10F)) text = TextRenderer.MeasureText("vitokng.club/011026", font, new Size(4000, 60), TextFormatFlags.NoPadding).Width;
+            Check(cell.Contains(button) && button.Left >= cell.Left + 16 + text && button.Left < cell.Left + 16 + text + 60, "Won tab: the copy button is right after the link");
+            foreach (int w in new[] { 1500, form.MinimumSize.Width, 1920, form.MinimumSize.Width, 1300 }) { form.Width = w; Application.DoEvents(); }
+            Check(flashed == "", "Won tab: no bottom scroll bar while the window changes size" + (flashed == "" ? "" : ": " + flashed));
+            ((Button)Field(form, "activeButton")).PerformClick();
+            Application.DoEvents();
+            Check(width("Creator") == 180 && width("PrizePool") == 116 && width("Ticket") == 128 && width("Deadline") == 128 && flashed == "", "Leaving the Won tab gives the other tabs their own column widths");
+        }
+    }
+
+    // Started by Windows: only the tray icon shows, everything works, and the window opens when asked for.
+    static void CheckStartWithWindows()
+    {
+        const string testKey = @"Software\SkinClubGWFinder-tests";
+        string realKey = Autostart.RunKey;
+        Autostart.RunKey = testKey;
+        try
+        {
+            Func<string> saved = () => { using (Microsoft.Win32.RegistryKey k = Microsoft.Win32.Registry.CurrentUser.OpenSubKey(testKey)) return k == null ? null : (string)k.GetValue("SkinClubGWFinder"); };
+            Autostart.Apply(true, @"C:\My Apps\SkinClubGWFinder.exe");
+            string first = saved();
+            Autostart.Apply(true, @"D:\Moved\SkinClubGWFinder.exe");
+            string moved = saved();
+            Autostart.Apply(false, @"D:\Moved\SkinClubGWFinder.exe");
+            Autostart.Apply(false, @"D:\Moved\SkinClubGWFinder.exe");
+            Check(first == "\"C:\\My Apps\\SkinClubGWFinder.exe\" --tray" && moved == "\"D:\\Moved\\SkinClubGWFinder.exe\" --tray" && saved() == null, "Start with Windows is added, follows a moved app and is removed again");
+        }
+        finally { Autostart.RunKey = realKey; Microsoft.Win32.Registry.CurrentUser.DeleteSubKeyTree(testKey, false); }
+        Check(!new AppSettings().StartWithWindows, "Start with Windows is off until you turn it on");
+
+        MainForm form = new MainForm(new AppData(), false, true);
+        int shown = 0;
+        form.Shown += delegate { shown++; };
+        form.Visible = true; // what Application.Run does
+        Application.DoEvents();
+        bool hidden = !form.Visible && form.IsHandleCreated && shown == 0;
+        bool reached = false;
+        form.BeginInvoke(new Action(delegate { reached = true; }));
+        Application.DoEvents();
+        form.BringToFrontFromTray();
+        Application.DoEvents();
+        Check(hidden && reached && form.Visible && shown == 1, "A start in the tray shows no window until it is opened");
+        form.Dispose();
+
+        MainForm unopened = new MainForm(new AppData(), false, true);
+        unopened.Visible = true;
+        Application.DoEvents();
+        Call(unopened, "ExitApp");
+        Application.DoEvents();
+        Check(unopened.IsDisposed, "Exit works when the window was never opened");
+    }
+
+    // Counts requests per site. Creator links do not exist; YouTube and Bing refuse.
+    sealed class RefusingWebHandler : HttpMessageHandler
+    {
+        public readonly System.Collections.Concurrent.ConcurrentDictionary<string, int> Asked = new System.Collections.Concurrent.ConcurrentDictionary<string, int>();
+        public int Of(string host) { int n; return Asked.TryGetValue(host, out n) ? n : 0; }
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            string host = request.RequestUri.Host;
+            Asked.AddOrUpdate(host, 1, delegate(string k, int n) { return n + 1; });
+            bool refuses = host.EndsWith("youtube.com") || host.EndsWith("bing.com");
+            return Task.FromResult(new HttpResponseMessage(refuses ? System.Net.HttpStatusCode.Forbidden : System.Net.HttpStatusCode.NotFound) { RequestMessage = request, Content = new StringContent("") });
+        }
+    }
+
+    static void CheckWebSearchSchedule()
+    {
+        DateTime now = new DateTime(2026, 12, 29, 12, 0, 0, DateTimeKind.Utc);
+        Check(Scanner.WebSearchDue(null, now) && Scanner.WebSearchDue("2026-12-28T11:00:00Z", now) && !Scanner.WebSearchDue("2026-12-28T13:00:00Z", now) && Scanner.WebSearchDue("2027-02-01T00:00:00Z", now),
+            "The automatic Deep Search includes the web search once a day");
+        FieldInfo client = typeof(Scanner).GetField("Client", BindingFlags.NonPublic | BindingFlags.Static);
+        object before = client.GetValue(null);
+        try
+        {
+            RefusingWebHandler light = new RefusingWebHandler();
+            client.SetValue(null, new HttpClient(light));
+            AppData d = new AppData { LastWebSearch = "2026-12-29T01:00:00Z" };
+            Task.Run(() => Scanner.DeepScanAsync(d, false)).GetAwaiter().GetResult();
+            Check(light.Of("www.youtube.com") == 0 && light.Of("www.bing.com") == 0 && light.Of("t.me") == 2 && light.Of("mojoonpc.club") == 12 && d.LastWebSearch == "2026-12-29T01:00:00Z" && d.LastDeepScan != null,
+                "The hourly Deep Search reads creator sites and Telegram only");
+            RefusingWebHandler full = new RefusingWebHandler();
+            client.SetValue(null, new HttpClient(full));
+            Task.Run(() => Scanner.DeepScanAsync(d)).GetAwaiter().GetResult();
+            int tube = full.Of("www.youtube.com"), bing = full.Of("www.bing.com");
+            Check(tube >= 5 && tube <= 12 && bing >= 5 && bing <= 16 && d.LastWebSearch == d.LastDeepScan, "A web search that is refused stops early (" + tube + " and " + bing + " requests)");
+        }
+        finally { client.SetValue(null, before); }
+    }
+
     [STAThread]
     static void Main()
     {
@@ -128,6 +421,7 @@ static class RegressionTests
         File.WriteAllText(DataStore.DataFile, "broken json");
         DataStore.Load();
         Check(Directory.GetFiles(folder, "*.corrupt-*").Length == 1, "Unreadable data is preserved for recovery");
+        CheckDamagedFiles(folder);
         AppData history = new AppData();
         DateTime historyStart = DateTime.UtcNow.AddYears(-1);
         for (int n = 0; n < 35; n++)
@@ -348,6 +642,9 @@ static class RegressionTests
         List<string> slugs = (List<string>)typeof(Scanner).GetMethod("FastProbeSlugs", BindingFlags.NonPublic | BindingFlags.Static).Invoke(null, null);
         DateTime nextMonth = DateTime.Now.AddMonths(1);
         Check(slugs.Contains(string.Format("01{0:00}{1:00}", nextMonth.Month, nextMonth.Year % 100)), "Deep Search also probes next month's giveaway date");
+        Check(slugs.Contains(DateTime.Now.ToString("'03'MMyy")) && slugs.Count == 12 && slugs.Distinct().Count() == 12 && slugs.All(s => s.StartsWith("01") || s.StartsWith("02") || s.StartsWith("03")),
+            "Deep Search probes a creator's 1st, 2nd and 3rd giveaway of a month and no numbers that never exist");
+        CheckWebSearchSchedule();
 
         // The Refresh button never opens a browser.
         typeof(Scanner).GetField("Client", BindingFlags.NonPublic | BindingFlags.Static).SetValue(null,
@@ -456,6 +753,19 @@ static class RegressionTests
             int joinCol = grid.Columns["JoinedAction"].Index, ticketCol = grid.Columns["Ticket"].Index, prizeCol = grid.Columns["PrizePool"].Index;
             Call(form, "GridCellMouseClick", grid, new DataGridViewCellMouseEventArgs(joinCol, 0, 4, 4, new MouseEventArgs(MouseButtons.Right, 1, 4, 4, 0)));
             Check(!data.Items[0].Joined, "Right click does not join a giveaway");
+            FieldInfo scanningField = typeof(MainForm).GetField("scanning", BindingFlags.NonPublic | BindingFlags.Instance);
+            GiveawayItem clicked = (GiveawayItem)grid.Rows[0].Tag;
+            AppData scanCopy = (AppData)typeof(MainForm).GetMethod("CloneDataForScan", BindingFlags.NonPublic | BindingFlags.Instance).Invoke(form, new object[] { data });
+            scanningField.SetValue(form, true);
+            Call(form, "GridCellMouseClick", grid, new DataGridViewCellMouseEventArgs(joinCol, 0, 4, 4, new MouseEventArgs(MouseButtons.Left, 1, 4, 4, 0)));
+            scanningField.SetValue(form, false);
+            Check(clicked.Joined && DataStore.Load().Items.First(i => i.Url == clicked.Url).Joined, "A giveaway can be joined while a scan is running, and it is saved right away");
+            Scanner.ApplyScanResults(data, scanCopy);
+            Check(clicked.Joined && clicked.JoinedAt != null, "The scan's results do not undo that join");
+            clicked.Joined = false;
+            clicked.JoinedAt = null;
+            DataStore.Save(data);
+            Call(form, "Render");
             grid.CurrentCell = grid.Rows[1].Cells[0];
             Call(form, "Render");
             Check(((GiveawayItem)grid.CurrentRow.Tag).Creator == "Beta", "Rendering preserves selected giveaway");
@@ -955,6 +1265,10 @@ static class RegressionTests
 
         CheckDialogLayout(new SettingsForm(), "Settings dialog");
         CheckDialogLayout(new AddLinkForm(), "Add link dialog");
+        CheckTableScrollBars();
+        CheckWonColumns();
+        CheckSkinConditions();
+        CheckStartWithWindows();
 
         // Closing the window keeps the app running in the tray; Exit in the tray menu really closes it.
         // (Last, because exiting shuts the browser manager down for the rest of the process.)

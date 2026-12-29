@@ -4,7 +4,6 @@ import android.content.Context
 import com.smokianlord.skinclubgwfinder.model.AppData
 import com.smokianlord.skinclubgwfinder.model.AppSettings
 import com.smokianlord.skinclubgwfinder.model.GiveawayItem
-import com.smokianlord.skinclubgwfinder.model.JoinedEditRecord
 import com.smokianlord.skinclubgwfinder.model.ProfilesState
 import com.smokianlord.skinclubgwfinder.model.SyncMeta
 import com.smokianlord.skinclubgwfinder.model.UserProfile
@@ -14,16 +13,22 @@ import com.smokianlord.skinclubgwfinder.sync.SyncMerger
 import com.smokianlord.skinclubgwfinder.util.DateUtils
 import java.io.File
 import java.security.SecureRandom
+import java.time.Instant
 import java.util.UUID
 
-class DataStore(context: Context) {
-    private val dataDir = File(context.filesDir, "skinclub_data").apply { mkdirs() }
+class DataStore internal constructor(filesDir: File) {
+    constructor(context: Context) : this(context.filesDir)
+
+    private val dataDir = File(filesDir, "skinclub_data").apply { mkdirs() }
     private val usersDir = File(dataDir, "users").apply { mkdirs() }
     private val profilesFile = File(dataDir, "profiles.json")
     private val settingsFile = File(dataDir, "settings.json")
     private val legacyDataFile = File(dataDir, "data.json")
     private val legacySyncMetaFile = File(dataDir, "sync_meta.json")
     private val fileLock = Any()
+
+    /** Set when a damaged or missing list had to be restored; the app shows it once. */
+    @Volatile var restoreNote: String? = null
 
     init {
         ensureProfilesInitialized()
@@ -49,7 +54,9 @@ class DataStore(context: Context) {
 
     private fun ensureProfilesInitialized() {
         synchronized(fileLock) {
-            if (profilesFile.exists()) return
+            if (profilesFile.exists() || SafeFile.backupOf(profilesFile).exists()) return
+            // Lists are there but the file naming their profiles is gone: never start an empty profile next to them.
+            recoverProfiles()?.let { saveProfilesStateLocked(it); return }
             val defaultId = newShortId("SCU", 8)
             var deviceId = UUID.randomUUID().toString()
             if (legacySyncMetaFile.exists()) {
@@ -89,40 +96,32 @@ class DataStore(context: Context) {
     fun loadProfilesState(): ProfilesState {
         synchronized(fileLock) {
             ensureProfilesInitialized()
-            return try {
-                val loaded = JsonCodec.decodeProfilesState(profilesFile.readText(Charsets.UTF_8))
-                val profiles = loaded.profiles.ifEmpty {
-                    listOf(UserProfile(newShortId("SCU", 8), "My Profile", DateUtils.nowUtcIso()))
-                }
-                val activeId = if (profiles.any { it.userId == loaded.activeUserId }) {
-                    loaded.activeUserId
-                } else {
-                    profiles.first().userId
-                }
-                val devId = loaded.deviceId.ifBlank { UUID.randomUUID().toString() }
-                val normalized = ProfilesState(activeId, devId, profiles)
-                if (normalized != loaded) saveProfilesStateLocked(normalized)
-                normalized
-            } catch (_: Exception) {
-                val fallback = ProfilesState(
-                    activeUserId = newShortId("SCU", 8),
-                    deviceId = UUID.randomUUID().toString(),
-                    profiles = listOf(UserProfile(newShortId("SCU", 8), "My Profile", DateUtils.nowUtcIso()))
-                )
-                saveProfilesStateLocked(fallback)
-                fallback
+            val read = SafeFile.read(profilesFile) { json ->
+                JsonCodec.decodeProfilesState(json).also { require(it.profiles.isNotEmpty()) { "no profiles in it" } }
             }
+            val loaded = read?.value ?: recoverProfiles() ?: newShortId("SCU", 8).let { id ->
+                ProfilesState(id, UUID.randomUUID().toString(), listOf(UserProfile(id, "My Profile", DateUtils.nowUtcIso())))
+            }
+            val activeId = if (loaded.profiles.any { it.userId == loaded.activeUserId }) loaded.activeUserId else loaded.profiles.first().userId
+            val normalized = ProfilesState(activeId, loaded.deviceId.ifBlank { UUID.randomUUID().toString() }, loaded.profiles)
+            if (read == null || read.fromBackup || normalized != loaded) saveProfilesStateLocked(normalized)
+            return normalized
         }
     }
 
+    /** The profiles as the lists saved on this phone show them, when profiles.json and its backup are both lost. */
+    private fun recoverProfiles(): ProfilesState? {
+        val dirs = usersDir.listFiles { f -> f.isDirectory && (File(f, "data.json").exists() || File(f, "data.json.bak").exists()) }
+            .orEmpty().sortedByDescending { File(it, "data.json").lastModified() }
+        if (dirs.isEmpty()) return null
+        val profiles = dirs.mapIndexed { i, dir -> UserProfile(dir.name, if (i == 0) "My Profile" else "User ${i + 1}", DateUtils.nowUtcIso()) }
+        val deviceId = SafeFile.read(File(dirs.first(), "sync_meta.json")) { JsonCodec.decodeSyncMeta(it) }?.value?.deviceId.orEmpty()
+        ActivityLog.write("WARN", "The profile list was damaged; ${dirs.size} profile(s) were found again by their saved lists")
+        return ProfilesState(profiles.first().userId, deviceId.ifBlank { UUID.randomUUID().toString() }, profiles)
+    }
+
     private fun saveProfilesStateLocked(state: ProfilesState) {
-        val json = JsonCodec.encodeProfilesState(state)
-        val tmp = File(dataDir, "profiles.json.tmp")
-        tmp.writeText(json, Charsets.UTF_8)
-        if (!tmp.renameTo(profilesFile)) {
-            profilesFile.writeText(json, Charsets.UTF_8)
-            tmp.delete()
-        }
+        SafeFile.write(profilesFile, JsonCodec.encodeProfilesState(state))
     }
 
     fun activeProfile(): UserProfile {
@@ -206,14 +205,26 @@ class DataStore(context: Context) {
     fun loadForUser(userId: String, settings: AppSettings = loadSettings()): AppData {
         synchronized(fileLock) {
             val file = dataFileFor(userId)
-            if (!file.exists()) {
+            if (!file.exists() && !SafeFile.backupOf(file).exists()) {
                 val initial = tagWithUser(defaultData(), userId)
                 saveForUser(userId, initial, settings)
                 return initial
             }
+            val read = SafeFile.read(file) { JsonCodec.decodeAppData(it) }
+            if (read == null || read.fromBackup) {
+                // Damaged or missing: keep a copy of the file, then go back to the previous save. It is removed
+                // before saving so that it does not take the backup's place.
+                if (file.exists()) {
+                    SafeFile.keepDamagedCopy(file)
+                    file.delete()
+                }
+                restoreNote = if (read != null) "Your saved list was damaged or missing. It was restored from the backup of ${DateUtils.formatLastChecked(Instant.ofEpochMilli(read.savedAt).toString())}."
+                              else "Your saved list could not be read and no backup was found. A copy of the file was kept."
+                ActivityLog.write("WARN", "$userId: $restoreNote")
+                saveForUser(userId, read?.value ?: defaultData(), settings)
+            }
             return try {
-                val json = file.readText(Charsets.UTF_8)
-                var data = JsonCodec.decodeAppData(json)
+                var data = read?.value ?: defaultData()
                 var emptyReads = false
                 val cleanItems = data.items.filter { it.url.isNotBlank() }.map { item ->
                     val promoUpper = item.promoCode.trim().uppercase()
@@ -232,12 +243,9 @@ class DataStore(context: Context) {
                 if (wasRepaired || emptyReads) saveForUser(userId, repaired, settings)
                 repaired
             } catch (e: Exception) {
-                ActivityLog.write("WARN", "Failed reading data.json for $userId, backing up: ${e.message}")
-                val corruptCopy = File(userDir(userId), "data.json.corrupt-${System.currentTimeMillis()}")
-                runCatching { file.copyTo(corruptCopy, overwrite = true) }
-                val fallback = tagWithUser(defaultData(), userId)
-                saveForUser(userId, fallback, settings)
-                fallback
+                // Repairing old entries failed: the list itself was read, so show it as it was saved.
+                ActivityLog.write("WARN", "Repairing saved entries for $userId failed (the list is kept as it was): ${e.message}")
+                tagWithUser(read?.value ?: defaultData(), userId)
             }
         }
     }
@@ -249,19 +257,7 @@ class DataStore(context: Context) {
         val tagged = tagWithUser(data, userId)
         val pruned = tagged
         synchronized(fileLock) {
-            val dir = userDir(userId)
-            val file = dataFileFor(userId)
-            val json = JsonCodec.encodeAppData(pruned, includeSyncExtras = true)
-            val tmp = File(dir, "data.json.tmp")
-            val bak = File(dir, "data.json.bak")
-            tmp.writeText(json, Charsets.UTF_8)
-            if (file.exists()) {
-                runCatching { file.copyTo(bak, overwrite = true) }
-            }
-            if (!tmp.renameTo(file)) {
-                file.writeText(json, Charsets.UTF_8)
-                tmp.delete()
-            }
+            SafeFile.write(dataFileFor(userId), JsonCodec.encodeAppData(pruned, includeSyncExtras = true))
         }
         return pruned
     }
@@ -271,27 +267,14 @@ class DataStore(context: Context) {
 
     fun loadSettings(): AppSettings {
         synchronized(fileLock) {
-            if (!settingsFile.exists()) return AppSettings().normalized()
-            return try {
-                JsonCodec.decodeSettings(settingsFile.readText(Charsets.UTF_8))
-            } catch (e: Exception) {
-                ActivityLog.write("WARN", "Reading settings.json failed (defaults used): ${e.message}")
-                AppSettings().normalized()
-            }
+            return SafeFile.read(settingsFile) { JsonCodec.decodeSettings(it) }?.value ?: AppSettings().normalized()
         }
     }
 
     fun saveSettings(settings: AppSettings): AppSettings {
         val norm = settings.normalized()
         synchronized(fileLock) {
-            dataDir.mkdirs()
-            val tmp = File(dataDir, "settings.json.tmp")
-            val json = JsonCodec.encodeSettings(norm)
-            tmp.writeText(json, Charsets.UTF_8)
-            if (!tmp.renameTo(settingsFile)) {
-                settingsFile.writeText(json, Charsets.UTF_8)
-                tmp.delete()
-            }
+            SafeFile.write(settingsFile, JsonCodec.encodeSettings(norm))
         }
         return norm
     }
@@ -302,30 +285,15 @@ class DataStore(context: Context) {
         synchronized(fileLock) {
             val profiles = loadProfilesState()
             val file = syncMetaFileFor(userId)
-            if (!file.exists()) {
-                val initial = SyncMeta(
-                    deviceId = profiles.deviceId,
-                    pairToken = newShortId("TK", 12).replace("-", "")
+            val loaded = SafeFile.read(file) { JsonCodec.decodeSyncMeta(it) }?.value
+            val fixed = (loaded ?: SyncMeta()).let {
+                it.copy(
+                    deviceId = it.deviceId.ifBlank { profiles.deviceId },
+                    pairToken = it.pairToken.ifBlank { newShortId("TK", 12).replace("-", "") }
                 )
-                saveSyncMetaForUser(userId, initial)
-                return initial
             }
-            return try {
-                val loaded = JsonCodec.decodeSyncMeta(file.readText(Charsets.UTF_8))
-                val fixed = loaded.copy(
-                    deviceId = loaded.deviceId.ifBlank { profiles.deviceId },
-                    pairToken = loaded.pairToken.ifBlank { newShortId("TK", 12).replace("-", "") }
-                )
-                if (fixed != loaded) saveSyncMetaForUser(userId, fixed)
-                fixed
-            } catch (_: Exception) {
-                val fallback = SyncMeta(
-                    deviceId = profiles.deviceId,
-                    pairToken = newShortId("TK", 12).replace("-", "")
-                )
-                saveSyncMetaForUser(userId, fallback)
-                fallback
-            }
+            if (fixed != loaded) saveSyncMetaForUser(userId, fixed)
+            return fixed
         }
     }
 
@@ -333,24 +301,9 @@ class DataStore(context: Context) {
 
     fun saveSyncMetaForUser(userId: String, meta: SyncMeta): SyncMeta {
         synchronized(fileLock) {
-            val dir = userDir(userId)
-            val file = syncMetaFileFor(userId)
-            val tmp = File(dir, "sync_meta.json.tmp")
-            val json = JsonCodec.encodeSyncMeta(meta)
-            tmp.writeText(json, Charsets.UTF_8)
-            if (!tmp.renameTo(file)) {
-                file.writeText(json, Charsets.UTF_8)
-                tmp.delete()
-            }
+            SafeFile.write(syncMetaFileFor(userId), JsonCodec.encodeSyncMeta(meta))
         }
         return meta
-    }
-
-    fun recordJoinedEdit(key: String, joined: Boolean, updatedAt: String = DateUtils.nowUtcIso()): SyncMeta {
-        val current = loadSyncMeta()
-        val updatedEdits = current.joinedEdits.toMutableMap()
-        updatedEdits[key] = JoinedEditRecord(joined = joined, updatedAt = updatedAt)
-        return saveSyncMeta(current.copy(joinedEdits = updatedEdits))
     }
 
     companion object {

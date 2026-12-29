@@ -256,6 +256,14 @@ object GiveawayInfo {
         return Instant.MIN
     }
 
+    /**
+     * The prize a win notification shows: the latest win's, as on top of the Won tab. Of several prizes won
+     * in one giveaway, the first.
+     */
+    fun latestPrize(wins: List<GiveawayItem>): String =
+        wins.sortedWith(compareByDescending<GiveawayItem> { recency(it) }.thenByDescending { giveawayDate(it.url) })
+            .first().wonPrize.orEmpty().substringBefore(';').trim()
+
     private fun isNewer(a: GiveawayItem, b: GiveawayItem): Boolean {
         val byDate = giveawayDate(a.url).compareTo(giveawayDate(b.url))
         if (byDate != 0) return byDate > 0

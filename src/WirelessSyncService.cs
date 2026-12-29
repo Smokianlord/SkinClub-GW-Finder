@@ -800,8 +800,12 @@ namespace SkinClubGiveawayDesktop
         private static Dictionary<string, object> ReadJsonDict(string path)
         {
             if (!File.Exists(path)) return null;
-            string raw = File.ReadAllText(path, Encoding.UTF8);
-            return DeserializeDict(raw);
+            // A damaged file (crash, power cut) is read from its previous save instead.
+            Dictionary<string, object> read = null;
+            try { read = DeserializeDict(SafeFile.ReadPatiently(path)); }
+            catch (ArgumentException ex) { if (!File.Exists(path + ".bak")) throw; Diag.Swallow("Reading " + Path.GetFileName(path), ex); }
+            if (read == null && File.Exists(path + ".bak")) read = DeserializeDict(SafeFile.ReadPatiently(path + ".bak"));
+            return read;
         }
 
         private static Dictionary<string, object> DeserializeDict(string json)
@@ -812,12 +816,7 @@ namespace SkinClubGiveawayDesktop
 
         private static void WriteStringAtomic(string path, string json)
         {
-            string dir = Path.GetDirectoryName(path);
-            if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            string tmp = path + ".tmp";
-            File.WriteAllText(tmp, json, Encoding.UTF8);
-            if (File.Exists(path)) File.Replace(tmp, path, path + ".bak");
-            else File.Move(tmp, path);
+            SafeFile.Write(path, json, Encoding.UTF8);
         }
 
         private static Dictionary<string, object> EmptyAppDataDict()
@@ -828,6 +827,7 @@ namespace SkinClubGiveawayDesktop
                 { "Quizzes", new List<object>() },
                 { "LastScan", null },
                 { "LastDeepScan", null },
+                { "LastWebSearch", null },
                 { "ArchivedHosts", new List<object>() }
             };
         }
@@ -932,6 +932,7 @@ namespace SkinClubGiveawayDesktop
                 { "Quizzes", cleanQuizzes },
                 { "LastScan", AsStr(data, "LastScan") },
                 { "LastDeepScan", AsStr(data, "LastDeepScan") },
+                { "LastWebSearch", AsStr(data, "LastWebSearch") },
                 { "ArchivedHosts", ArchivedHostsOf(data) }
             };
         }
@@ -962,6 +963,7 @@ namespace SkinClubGiveawayDesktop
                 { "Quizzes", taggedQuizzes },
                 { "LastScan", AsStr(data, "LastScan") },
                 { "LastDeepScan", AsStr(data, "LastDeepScan") },
+                { "LastWebSearch", AsStr(data, "LastWebSearch") },
                 { "ArchivedHosts", ArchivedHostsOf(data) }
             };
         }
@@ -1212,6 +1214,9 @@ namespace SkinClubGiveawayDesktop
 
             DateTime? pDeep = ParseUtc(AsStr(pcData, "LastDeepScan"));
             DateTime? mDeep = ParseUtc(AsStr(mobileData, "LastDeepScan"));
+            // The once-a-day web search counts for both devices, whichever did it: sync brings over what it found.
+            DateTime? pWeb = ParseUtc(AsStr(pcData, "LastWebSearch"));
+            DateTime? mWeb = ParseUtc(AsStr(mobileData, "LastWebSearch"));
 
             Dictionary<string, object> dataOut = new Dictionary<string, object>
             {
@@ -1219,6 +1224,7 @@ namespace SkinClubGiveawayDesktop
                 { "Quizzes", mergedQuizzes },
                 { "LastScan", (mScan.HasValue && (!pScan.HasValue || mScan.Value > pScan.Value)) ? AsStr(mobileData, "LastScan") : AsStr(pcData, "LastScan") },
                 { "LastDeepScan", (mDeep.HasValue && (!pDeep.HasValue || mDeep.Value > pDeep.Value)) ? AsStr(mobileData, "LastDeepScan") : AsStr(pcData, "LastDeepScan") },
+                { "LastWebSearch", (mWeb.HasValue && (!pWeb.HasValue || mWeb.Value > pWeb.Value)) ? AsStr(mobileData, "LastWebSearch") : AsStr(pcData, "LastWebSearch") },
                 { "ArchivedHosts", ArchivedHostsOf(pcData, mobileData) }
             };
             if (((List<object>)dataOut["ArchivedHosts"]).Count != ArchivedHostsOf(pcData).Count) pcChanged = true;

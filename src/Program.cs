@@ -6,9 +6,9 @@ using System.Windows.Forms;
 [assembly: AssemblyTitle("SkinClub GW Finder")]
 [assembly: AssemblyProduct("SkinClub GW Finder")]
 [assembly: AssemblyDescription("SkinClub creator giveaway monitor")]
-[assembly: AssemblyVersion("2.5.7.0")]
-[assembly: AssemblyFileVersion("2.5.7.0")]
-[assembly: AssemblyInformationalVersion("2.5.7")]
+[assembly: AssemblyVersion("2.6.0.0")]
+[assembly: AssemblyFileVersion("2.6.0.0")]
+[assembly: AssemblyInformationalVersion("2.6.0")]
 
 namespace SkinClubGiveawayDesktop
 {
@@ -57,8 +57,9 @@ namespace SkinClubGiveawayDesktop
         }
 
         [STAThread]
-        static void Main()
+        static void Main(string[] args)
         {
+            bool inTray = Array.IndexOf(args, Autostart.TrayArgument) >= 0;
             try { SetCurrentProcessExplicitAppUserModelID(AppUserModelId); }
             catch (Exception ex) { Diag.Swallow("Setting the taskbar identity", ex); }
             RegisterNotificationIdentity();
@@ -69,6 +70,7 @@ namespace SkinClubGiveawayDesktop
             {
                 if (!firstInstance)
                 {
+                    if (inTray) return; // started by Windows while it already runs: nothing to show
                     try { using (EventWaitHandle existing = EventWaitHandle.OpenExisting(ShowEventName)) existing.Set(); }
                     catch (Exception ex) { Diag.Swallow("Signalling the running copy", ex); }
                     return;
@@ -91,7 +93,9 @@ namespace SkinClubGiveawayDesktop
                 // Two independent shutdown hooks plus the Job Object itself make browser
                 // cleanup reliable for normal close, managed shutdown, and most crashes.
                 Application.ApplicationExit += delegate { BrowserProcessManager.Shutdown(); };
-                AppDomain.CurrentDomain.ProcessExit += delegate { BrowserProcessManager.Shutdown(); };
+                AppDomain.CurrentDomain.ProcessExit += delegate { BrowserProcessManager.Shutdown(); ActivityLog.SaveFile(); };
+                ActivityLog.StartFile(System.IO.Path.Combine(DataStore.DataDir, "logs", "activity.log"));
+                Autostart.Apply(AppSettings.Current.StartWithWindows, Application.ExecutablePath);
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
@@ -99,7 +103,18 @@ namespace SkinClubGiveawayDesktop
                 {
                     try
                     {
-                        MainForm form = new MainForm();
+                        MainForm form;
+                        try { form = new MainForm(inTray); }
+                        catch (Exception ex)
+                        {
+                            // The saved list is there but another program keeps it locked. Starting without it
+                            // would replace it, so stop here.
+                            if (!(ex is System.IO.IOException || ex is UnauthorizedAccessException)) throw;
+                            Diag.ReportCrash("Opening the saved list", ex);
+                            MessageBox.Show("Your saved list could not be opened. Another program may be using it. Nothing was changed; please try again in a moment.\n\n" + ex.Message,
+                                DisplayTitle, MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                            return;
+                        }
                         RegisteredWaitHandle wait = ThreadPool.RegisterWaitForSingleObject(showEvent, delegate
                         {
                             try { if (!form.IsDisposed && form.IsHandleCreated) form.BeginInvoke(new Action(form.BringToFrontFromTray)); }
